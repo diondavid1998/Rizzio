@@ -152,7 +152,9 @@
       "mode": "prompt",
       "text": "I won't shut up about\nThe Charles pole to max win ratio",
       "kind": [
-        "profile_prompt"
+        "profile_prompt",
+        "story_or_statement",
+        "challenge_or_hot_take"
       ],
       "mustAny": [
         "leclerc|ferrari|verstappen|\\bmax\\b|qualif|pole position|race|grand prix|monaco|f1|formula|strategy|podium|win"
@@ -188,7 +190,7 @@
         "profile_prompt"
       ],
       "mustAny": [
-        "taylor|swift|taylor's version|album|era|tour|swiftie|song|track|re-record|1989|red|speak now|fearless"
+        "taylor|swift|taylor's version|all too well|perfectly fine|re-?record|swiftie|now that we don't talk|is it over now|1989|speak now|fearless|\\bred\\b"
       ],
       "mustNot": [
         "bank|safe deposit"
