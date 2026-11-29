@@ -30,6 +30,7 @@ const REPLY_SCHEMA = {
         stage: { type: "string", enum: STAGES, description: "Where the conversation is. A dating-profile comment is first_comment." },
         questions: { type: "array", items: { type: "string" }, description: "Every question they asked that needs an answer (empty if none)." },
         needs: { type: "string", description: "One short line (under 20 words): what a good reply has to do here." },
+        reference: { type: "string", description: "If their answer names something niche (a sport, team, player or driver, a show, game, band, book, meme, place, a stat or in-joke), decode it: what it is, the field it's from, and one or two facts you're sure of (e.g. 'F1: Charles Leclerc takes a lot of pole positions but converts few into wins, unlike Max Verstappen'). Empty if nothing needs decoding." },
         her_humor: { type: "string", description: "The kind of humor they signal they like, from their prompts, how they write and what they say they're into: e.g. 'puns and dad jokes', 'dry and sarcastic', 'dark', 'goofy and silly', 'banter and roasting', 'wants someone who makes her laugh'. Empty if nothing signals it." },
         her_wants: { type: "string", description: "What they signal they want from whoever messages them (what would impress them): e.g. 'makes her laugh', 'confidence', 'a real plan', 'depth', 'adventure', 'shared nerdiness'. Empty if unclear." },
         play: { type: "string", description: "The one insight all 5 replies build on: who is asking whom for what, and the clever or charming angle on it. E.g. 'She wants a plan and someone calm: act calm while obviously having a plan.' Decide this before writing anything." },
@@ -48,7 +49,7 @@ const REPLY_SCHEMA = {
           },
         },
       },
-      required: ["person", "hook", "visible_hooks", "kind", "stage", "questions", "needs", "her_humor", "her_wants", "play", "side_topic", "sides"],
+      required: ["person", "hook", "visible_hooks", "kind", "stage", "questions", "needs", "reference", "her_humor", "her_wants", "play", "side_topic", "sides"],
       additionalProperties: false,
     },
     context: { type: "string", description: "One short line naming what you replied to, using their exact words (e.g. 'Replying to: A life goal of mine: visit every national park')." },
@@ -260,7 +261,7 @@ export class ClaudeAI {
    * Returns [{ score, issue }] in the same order as `texts`.
    */
   async judgeReplies({ memory, requestText, read, texts, image, plus = false }) {
-    const readLine = read ? `Rizzio's read: kind ${read.kind}; stage ${read.stage}; hook: ${read.hook}; play: ${read.play}; needs: ${read.needs}; their humor: ${read.her_humor || "unknown"}; what they want: ${read.her_wants || "unclear"}` : "";
+    const readLine = read ? `Rizzio's read: kind ${read.kind}; stage ${read.stage}; hook: ${read.hook}; play: ${read.play}; needs: ${read.needs}; reference: ${read.reference || "none"}; their humor: ${read.her_humor || "unknown"}; what they want: ${read.her_wants || "unclear"}` : "";
     const content = [];
     if (image) content.push(ClaudeAI.#image(image));
     content.push({

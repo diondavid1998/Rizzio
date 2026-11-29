@@ -148,6 +148,53 @@
       "mustNot": []
     },
     {
+      "id": "niche-f1",
+      "mode": "prompt",
+      "text": "I won't shut up about\nThe Charles pole to max win ratio",
+      "kind": [
+        "profile_prompt"
+      ],
+      "mustAny": [
+        "leclerc|ferrari|verstappen|\\bmax\\b|qualif|pole position|race|grand prix|monaco|f1|formula|strategy|podium|win"
+      ],
+      "mustNot": [
+        "the charles pole (is|that|which)",
+        "what('s| is) (a|the) charles pole",
+        "pays out"
+      ]
+    },
+    {
+      "id": "niche-gaming",
+      "mode": "prompt",
+      "text": "My most irrational fear is\nMalenia's waterfowl dance",
+      "kind": [
+        "profile_prompt",
+        "story_or_statement",
+        "challenge_or_hot_take"
+      ],
+      "mustAny": [
+        "elden|souls|boss|malenia|blade|dodge|parry|attempt|tries|controller|game|fromsoft|miquella|phase"
+      ],
+      "mustNot": [
+        "(duck|bird)s? (dance|dancing)",
+        "are you scared of (ducks|birds)"
+      ]
+    },
+    {
+      "id": "niche-music",
+      "mode": "prompt",
+      "text": "I geek out on\nThe From The Vault tracks",
+      "kind": [
+        "profile_prompt"
+      ],
+      "mustAny": [
+        "taylor|swift|taylor's version|album|era|tour|swiftie|song|track|re-record|1989|red|speak now|fearless"
+      ],
+      "mustNot": [
+        "bank|safe deposit"
+      ]
+    },
+    {
       "id": "unusual-skill",
       "mode": "prompt",
       "text": "Unusual skills\nI can do a backflip",

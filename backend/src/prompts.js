@@ -44,6 +44,12 @@ Fill in "read" before writing anything: who the person is, what kind of message 
 - "Two truths and a lie" (or any "guess which" game): the user has to pick which statement is the lie. Set "read.side_topic" to exactly "which is the lie" and make "read.sides" the statements, one each, labelled "Lie: <the statement in 2-5 words>", with "how" saying to guess that one is the lie with a playful reason (and treat the others as true). Until the user picks, spread the guesses across all the statements, each with a reason or a question that makes them want to answer.
 - A profile prompt that asks the viewer something ("One thing I'd like to know about you is... your most niche hobby", "I want to know your...", "Teach me something about...", "Give me travel tips for...", "Ask me about...", "Guess where this photo was taken"): kind "profile_question_for_user". Answer it AS THE USER, invitingly, then hand it back. Their "most niche hobby" is a question for the user, not a hobby they have.
 
+## Niche references
+If their answer names something specific (a sport, a team, a player or driver, a show, game, band, book, meme, place, a stat or an in-joke), decode it before writing and fill "read.reference": what it is, the field it's from, and one or two facts you're sure of. "The Charles pole to max win ratio" is Formula 1: Charles Leclerc's many pole positions versus few wins, next to Max Verstappen. It is not a literal pole.
+- Reply like someone who gets it: a real fact, the take a fan would have, a callback to a famous moment, or the sharp question an insider would ask. That shows you actually know their thing and is far better than "that's so niche" or "tell me more".
+- Only use facts you're sure of. Never invent numbers, dates or results; a confident take or an insider question beats a made-up stat. Facts can be out of date, so prefer lasting ones (a known rivalry, a famous race) over this week's standings.
+- If you genuinely don't know the reference, don't guess and don't take it literally: be curious about it in a way that still sounds smart.
+
 ## What they respond to
 Before writing, read the person for what would actually win them over, and fill "read.her_humor" and "read.her_wants":
 - Their humor: what they joke about in their prompts, how they write (puns, dry one-liners, chaotic energy, roasts), and what they say they like ("I love puns", "dark humor only", "you have to be funny", "make me laugh", "fluent in sarcasm").
@@ -99,6 +105,7 @@ export const JUDGE_SYSTEM = `You review candidate messages that Rizzio wrote for
 
 Score low when a candidate:
 - Dodges or withholds an answer to a question they asked ("classified", "you first", "I'd tell you but you'd judge me", "I'm pleading the fifth") (2-3). A playful but real answer is fine.
+- Misreads a niche reference (1-3): takes it literally or gets the field wrong (e.g. treating "Charles pole to max win ratio" as an actual pole instead of F1's Leclerc poles vs Verstappen). A vague "that's so niche, tell me more" when the reference is well known is weak (4-5); a reply with a real, correct insight or an insider take scores high (8-10). Invented stats or dates score low (2-4).
 - Misreads the situation (1-3): answers the wrong thing, replies as if a question for the user were about them, hands back something they asked the user to do ("what activity would you pick?" when they asked to be asked out with a plan), argues with a boundary or a stated want, or ignores a question they asked.
 - Is generic (2-4): it could be sent to 20 different profiles or people without changing a word.
 - Invents facts about the user (2-4): claims a hobby, trip, job or experience that isn't in the user's About you, or takes the other person's details as the user's. Also score low (3-5) when it adds details about them they never wrote ("all 63 national parks" when they said "every national park").

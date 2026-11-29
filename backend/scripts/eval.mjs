@@ -72,6 +72,8 @@ async function runCases() {
       const texts = r.replies.map((x) => x.text);
       const bad = (c.mustNot ?? []).flatMap((re) => texts.filter((t) => new RegExp(re, "i").test(t)).map((t) => `/${re}/ in "${t}"`));
       const stock = texts.filter((t) => STOCK.test(t));
+      // At least one shown reply must show it understood the topic (e.g. mentions F1 for an F1 reference).
+      for (const re of c.mustAny ?? []) if (!texts.some((t) => new RegExp(re, "i").test(t))) bad.push(`no reply matches /${re}/ (reference read: ${r.read?.reference || "none"})`);
       // They signal they like humor: at least one shown reply must be a real joke.
       if (c.needForm && !r.replies.some((x) => x.form === c.needForm)) bad.push(`no "${c.needForm}" reply in the shown set (their humor: ${r.read?.her_humor || "not read"})`);
       // A list answer ("matcha and horror movies"): at most N replies may cram every item into one line.
