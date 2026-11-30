@@ -28,19 +28,21 @@ struct SetupView: View {
                 } header: {
                     Text("Server")
                 }
-                if let lastError {
-                    Section {
+                Section {
+                    if let lastError {
                         Text(lastError).font(.footnote).textSelection(.enabled)
                         Button("Copy") { UIPasteboard.general.string = lastError }
                         Button("Clear", role: .destructive) {
                             SharedStore.shared.lastError = nil
                             self.lastError = nil
                         }
-                    } header: {
-                        Text("Last Back Tap error")
-                    } footer: {
-                        Text("Send this to whoever runs your Rizzio server; it says exactly what went wrong.")
+                    } else {
+                        Text("No errors so far.").foregroundStyle(.secondary)
                     }
+                } header: {
+                    Text("Last Back Tap error")
+                } footer: {
+                    Text("If a Back Tap fails, the reason shows up here. Tap Copy and send it to whoever runs your Rizzio server.")
                 }
 
                 Section {
