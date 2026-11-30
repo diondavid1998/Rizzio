@@ -206,6 +206,15 @@ describe("learning loop", () => {
 });
 
 describe("review fixes", () => {
+  test("Two truths and a lie is recognised from the prompt even if the options aren't labelled 'Lie:'", async () => {
+    const orig = ai.generateReplies.bind(ai);
+    ai.generateReplies = async (args) => ({ ...(await orig(args)), context: "Replying to: Two truths and a lie: I can juggle, I've met Beyonce, I hate pizza (these are 10 comments)", read: { kind: "profile_prompt", side_topic: "", sides: [{ label: "Guess the juggling", how: "x" }, { label: "Guess Beyonce", how: "y" }] } });
+    const r = await call("POST", "/v1/replies", { mode: "auto", text: "screenshot" });
+    assert.equal(r.body.read.side_topic, "which is the lie");
+    assert.equal(r.body.context, "Replying to: Two truths and a lie: I can juggle, I've met Beyonce, I hate pizza", "notes after the prompt are stripped");
+    ai.generateReplies = orig;
+  });
+
   test("each option gets its own best replies from the same candidates (instant side answers, no extra calls)", async () => {
     const orig = ai.generateReplies.bind(ai);
     ai.generateReplies = async (args) => ({

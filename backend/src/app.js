@@ -199,7 +199,9 @@ export function createApp({ store, ai, appToken, log = console, hourlyLimit = HO
       if (!raw.read.sides?.length) raw.read.sides = DEFAULT_SIDES;
       if (raw.read?.sides?.length && !raw.read.side_topic?.trim()) raw.read.side_topic = "how to reply";
       // Two truths and a lie: one fixed topic, so the app knows to ask "Which one's the lie?".
-      if (raw.read?.sides?.some((s) => /^lie:/i.test(s.label))) raw.read.side_topic = "which is the lie";
+      // Recognised from the prompt itself (what's being replied to), not just from how the model labelled the options.
+      const lieGame = /two truths/i.test([raw.context, hook, b.mode === "auto" || b.mode === "prompt" ? text : ""].filter(Boolean).join(" "));
+      if (raw.read?.sides?.some((s) => /^lie:/i.test(s.label)) || (lieGame && raw.read?.sides?.length)) raw.read.side_topic = "which is the lie";
       const ownText = [...own, ...shown].join("\n");
       const banned = [...STOCK_PHRASES, ...personaPhrases(persona), ...overused, ...openers.never].filter((p) => phrasesIn(ownText, [p]).length === 0);
       // Write many, show the best: a judge scores every candidate (misread, generic, invented facts, not the user),
