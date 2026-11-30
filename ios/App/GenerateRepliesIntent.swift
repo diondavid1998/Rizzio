@@ -241,7 +241,9 @@ struct GenerateFromScreenshotsIntent: AppIntent {
     }
 }
 
-/// Shows the replies to tap, copies the one you pick and tells Rizzio it was your pick (trains the ranking).
+/// Shows the replies to tap, tries to copy the one you pick, and tells Rizzio it was your pick (trains the ranking).
+/// The intent returns only that reply, so a Copy to Clipboard step after it copies it reliably: iOS doesn't
+/// always let an app running in the background write the clipboard.
 /// iOS asks "Allow Paste?" whenever an app reads what another app copied, so Rizzio does the picking itself
 /// instead of checking the clipboard afterwards.
 enum PickAndCopy {
