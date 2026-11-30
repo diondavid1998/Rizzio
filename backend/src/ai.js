@@ -41,7 +41,7 @@ const REPLY_SCHEMA = {
           items: {
             type: "object",
             properties: {
-              label: { type: "string", description: "1-4 words, specific to this take (for Two truths and a lie: \"Lie: \" plus the statement copied exactly as they wrote it)." },
+              label: { type: "string", description: "2-6 plain words saying what the reply will do, about the one item being replied to (for Two truths and a lie: \"Lie: \" plus the statement copied exactly as they wrote it)." },
               how: { type: "string", description: "One line: how replies taking this side should come at it." },
             },
             required: ["label", "how"],

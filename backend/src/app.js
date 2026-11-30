@@ -194,6 +194,8 @@ export function createApp({ store, ai, appToken, log = console, hourlyLimit = HO
       // give them a topic anyway, so the app still asks which way to go.
       // The user is asked how to reply after every screenshot: make sure there are options and a topic.
       raw.read ??= {};
+      // Scan photos off: photos aren't offered in "Which one should I reply to?".
+      if (persona.toggles?.noPhotos && Array.isArray(raw.read.visible_hooks)) raw.read.visible_hooks = raw.read.visible_hooks.filter((h) => !/^photo\b/i.test(h));
       // "Replying to: ..." is their exact words and nothing else (the model sometimes adds notes in brackets).
       if (typeof raw.context === "string") {
         const at = raw.context.search(/replying to:/i);

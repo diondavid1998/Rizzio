@@ -206,6 +206,16 @@ describe("learning loop", () => {
 });
 
 describe("review fixes", () => {
+  test("with Scan photos off, photos aren't offered as something to reply to", async () => {
+    const orig = ai.generateReplies.bind(ai);
+    ai.generateReplies = async (args) => ({ ...(await orig(args)), read: { kind: "profile_prompt", visible_hooks: ["Typical Sunday: naps", "Photo: Maya at the beach", "I'm looking for: coffee"], sides: [] } });
+    const r1 = await call("POST", "/v1/replies", { mode: "auto", text: "screenshot", preview: true, persona: { toggles: { noPhotos: true } } });
+    assert.deepEqual(r1.body.read.visible_hooks, ["Typical Sunday: naps", "I'm looking for: coffee"]);
+    const r2 = await call("POST", "/v1/replies", { mode: "auto", text: "screenshot", preview: true, persona: { toggles: { noPhotos: false } } });
+    assert.equal(r2.body.read.visible_hooks.length, 3);
+    ai.generateReplies = orig;
+  });
+
   test("Two truths and a lie is recognised from the prompt even if the options aren't labelled 'Lie:'", async () => {
     const orig = ai.generateReplies.bind(ai);
     ai.generateReplies = async (args) => ({ ...(await orig(args)), context: "This is a dating profile. Replying to: Two truths and a lie: I can juggle, I've met Beyonce, I hate pizza (dating profile, 5 comments to get a match)", read: { kind: "profile_prompt", side_topic: "", sides: [{ label: "Guess the juggling", how: "x" }, { label: "Guess Beyonce", how: "y" }] } });
