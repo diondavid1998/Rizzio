@@ -34,14 +34,14 @@ const REPLY_SCHEMA = {
         her_humor: { type: "string", description: "The kind of humor they signal they like, from their prompts, how they write and what they say they're into: e.g. 'puns and dad jokes', 'dry and sarcastic', 'dark', 'goofy and silly', 'banter and roasting', 'wants someone who makes her laugh'. Empty if nothing signals it." },
         her_wants: { type: "string", description: "What they signal they want from whoever messages them (what would impress them): e.g. 'makes her laugh', 'confidence', 'a real plan', 'depth', 'adventure', 'shared nerdiness'. Empty if unclear." },
         play: { type: "string", description: "The one insight all 5 replies build on: who is asking whom for what, and the clever or charming angle on it. E.g. 'She wants a plan and someone calm: act calm while obviously having a plan.' Decide this before writing anything." },
-        side_topic: { type: "string", description: "The take the user could agree or disagree with, in 2-6 words. For a dating-profile prompt that states something, fill it with the claim, preference or choice in their answer (e.g. 'pineapple on pizza', '11am church over 9am', 'naps after the market'). Empty when the prompt is a question for the user to answer. In a chat, only when they state an opinion or preference; otherwise empty." },
+        side_topic: { type: "string", description: "The take the user could agree or disagree with, in THEIR exact words copied from their answer (the clause that states it, word for word, no rewording or summary), e.g. 'cereal is a soup', 'Church, but the 11am service because 9am is too early'. Empty when the prompt is a question for the user. In a chat, only when they state an opinion; otherwise empty." },
         sides: {
           type: "array",
           description: "Always 2-4 options, never empty. With a side_topic: ways the user could come at it, labelled to fit this exact take (e.g. 'Team 11am' / 'Team 9am' / 'Church on a Sunday?', 'Agree' / 'Disagree', 'Defend naps' / 'Attack naps', 'Bring the coffee' / 'Bring two coffees'). Without a take: ways to reply that fit this message (e.g. 'Straight answer' / 'Playful answer' / 'Answer and flip it').",
           items: {
             type: "object",
             properties: {
-              label: { type: "string", description: "1-4 words, specific to this take (for Two truths and a lie: \"Lie: \" plus the statement in a few words)." },
+              label: { type: "string", description: "1-4 words, specific to this take (for Two truths and a lie: \"Lie: \" plus the statement copied exactly as they wrote it)." },
               how: { type: "string", description: "One line: how replies taking this side should come at it." },
             },
             required: ["label", "how"],
@@ -52,7 +52,7 @@ const REPLY_SCHEMA = {
       required: ["person", "hook", "visible_hooks", "kind", "stage", "questions", "needs", "reference", "her_humor", "her_wants", "play", "side_topic", "sides"],
       additionalProperties: false,
     },
-    context: { type: "string", description: "One short line naming what you replied to, using their exact words (e.g. 'Replying to: A life goal of mine: visit every national park')." },
+    context: { type: "string", description: "Exactly 'Replying to: ' followed by the prompt and their answer (or their last message) copied word for word, and nothing else: no notes, no explanation (e.g. 'Replying to: A life goal of mine: visit every national park')." },
     replies: {
       type: "array",
       description: `Exactly ${CANDIDATES} different candidate messages, best first. Always ${CANDIDATES}, even for a short message.`,
