@@ -34,6 +34,17 @@ function closestLine(text, lines) {
   return bestScore >= 0.5 ? best : null;
 }
 
+/** The statements of a "Two truths and a lie" answer, exactly as written, or null if they can't be split cleanly. */
+export function lieStatements(sources) {
+  for (const src of sources) {
+    const m = /two truths and a lie\s*:?\s*(.+)$/i.exec(String(src ?? "").replace(/^replying to:\s*/i, "").trim());
+    if (!m) continue;
+    const parts = m[1].split(/\s*(?:,|;|\n|\s\/\s|\d\)|\d\.)\s*/).map((p) => p.replace(/^(and|or)\s+/i, "").replace(/[.!]+$/, "").trim()).filter((p) => p.length > 1);
+    if (parts.length >= 2 && parts.length <= 5) return parts;
+  }
+  return null;
+}
+
 /** Ways to reply when the model offered none (so the app can always ask). */
 const DEFAULT_SIDES = [
   { label: "Keep it light", how: "Playful and easy to answer, no big moves." },
@@ -206,7 +217,23 @@ export function createApp({ store, ai, appToken, log = console, hourlyLimit = HO
       // Two truths and a lie: one fixed topic, so the app knows to ask "Which one's the lie?".
       // Recognised from the prompt itself (what's being replied to), not just from how the model labelled the options.
       const lieGame = /two truths/i.test([raw.context, hook, b.mode === "auto" || b.mode === "prompt" ? text : ""].filter(Boolean).join(" "));
-      if (raw.read?.sides?.some((s) => /^lie:/i.test(s.label)) || (lieGame && raw.read?.sides?.length)) raw.read.side_topic = "which is the lie";
+      if (raw.read?.sides?.some((s) => /^lie:/i.test(s.label)) || (lieGame && raw.read?.sides?.length)) {
+        raw.read.side_topic = "which is the lie";
+        // The options are her own statements, word for word, built from what's on screen (not left to the model).
+        const statements = lieStatements([...(raw.read.visible_hooks ?? []), raw.context, b.mode === "prompt" ? text : ""]);
+        if (statements) {
+          raw.read.sides = statements.map((st) => {
+            const own = raw.read.sides.find((s) => s.label.toLowerCase().includes(st.toLowerCase().slice(0, 15)));
+            return { label: `Lie: ${st}`, how: `Guess that "${st}" is the lie, with a playful reason, and treat the other two as true.`, ...(own ? { model: own.label } : {}) };
+          });
+          // Candidates were tagged with the model's labels: re-tag them so each option still has ready replies.
+          for (const c of raw.replies) {
+            const hit = raw.read.sides.find((s) => s.model && s.model === c.option) ?? raw.read.sides.find((s) => c.option && s.label.toLowerCase().includes(String(c.option).replace(/^lie:\s*/i, "").toLowerCase().slice(0, 15)));
+            if (hit) c.option = hit.label;
+          }
+          raw.read.sides = raw.read.sides.map(({ label, how }) => ({ label, how }));
+        }
+      }
       const ownText = [...own, ...shown].join("\n");
       const banned = [...STOCK_PHRASES, ...personaPhrases(persona), ...overused, ...openers.never].filter((p) => phrasesIn(ownText, [p]).length === 0);
       // Write many, show the best: a judge scores every candidate (misread, generic, invented facts, not the user),

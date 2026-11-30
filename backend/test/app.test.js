@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { afterEach, beforeEach, describe, test } from "node:test";
-import { createApp, REBUILD_EVERY } from "../src/app.js";
+import { createApp, REBUILD_EVERY, lieStatements } from "../src/app.js";
 import { openDb, PROFILE_RULES } from "../src/db.js";
 
 const TOKEN = "test-token";
@@ -206,6 +206,22 @@ describe("learning loop", () => {
 });
 
 describe("review fixes", () => {
+  test("Two truths options are her exact statements, even if the model mixed in other prompts", async () => {
+    assert.deepEqual(lieStatements(["Two truths and a lie: I've climbed in Yosemite, I can't parallel park, I've never seen Titanic"]), ["I've climbed in Yosemite", "I can't parallel park", "I've never seen Titanic"]);
+    assert.deepEqual(lieStatements(["Replying to: Two truths and a lie: 1) met Beyonce 2) can juggle 3) hate pizza"]), ["met Beyonce", "can juggle", "hate pizza"]);
+    assert.equal(lieStatements(["My simple pleasures: tacos"]), null);
+    const orig = ai.generateReplies.bind(ai);
+    ai.generateReplies = async (args) => ({
+      context: "Replying to: Two truths and a lie: I've climbed in Yosemite, I can't parallel park, I've never seen Titanic",
+      read: { kind: "profile_prompt", visible_hooks: ["Two truths and a lie: I've climbed in Yosemite, I can't parallel park, I've never seen Titanic", "I'm looking for: coffee"], sides: [{ label: "Guess the lie", how: "a" }, { label: "Bring the coffee", how: "b" }, { label: "Ask about the dog", how: "c" }] },
+      replies: (await orig(args)).replies,
+    });
+    const r = await call("POST", "/v1/replies", { mode: "auto", text: "screenshot" });
+    assert.equal(r.body.read.side_topic, "which is the lie");
+    assert.deepEqual(r.body.read.sides.map((x) => x.label), ["Lie: I've climbed in Yosemite", "Lie: I can't parallel park", "Lie: I've never seen Titanic"]);
+    ai.generateReplies = orig;
+  });
+
   test("with Scan photos off, photos aren't offered as something to reply to", async () => {
     const orig = ai.generateReplies.bind(ai);
     ai.generateReplies = async (args) => ({ ...(await orig(args)), read: { kind: "profile_prompt", visible_hooks: ["Typical Sunday: naps", "Photo: Maya at the beach", "I'm looking for: coffee"], sides: [] } });
