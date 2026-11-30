@@ -64,12 +64,12 @@ struct GenerateRepliesIntent: AppIntent {
     func perform() async throws -> some IntentResult & ReturnsValue<[String]> & ProvidesDialog & ShowsSnippetView {
         do {
             return try await run()
-        } catch let error as RizzError {
-            throw error
         } catch {
-            // Tapping outside a question cancels quietly; anything else gets a real message instead of "unknown error".
+            // Tapping outside a question cancels quietly; anything else gets a readable message (and is kept for Setup).
             if error is CancellationError || "\(error)".localizedCaseInsensitiveContains("cancel") { throw error }
-            throw RizzError.server("Rizzio hit a problem: \(error.localizedDescription)")
+            let message = (error as? RizzError)?.errorDescription ?? "Rizzio hit a problem: \(String(describing: error).prefix(300))"
+            SharedStore.shared.lastError = "\(Date().formatted(date: .abbreviated, time: .shortened)): \(message)"
+            throw (error as? RizzError) ?? RizzError.server(message)
         }
     }
 

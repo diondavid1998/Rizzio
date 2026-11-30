@@ -14,6 +14,14 @@ enum RizzError: LocalizedError {
     }
 }
 
+/// Shortcuts only shows an action's error text when the error provides it this way;
+/// otherwise it just says "Get Rizzio Replies encountered an error".
+extension RizzError: CustomLocalizedStringResourceConvertible {
+    var localizedStringResource: LocalizedStringResource {
+        LocalizedStringResource(stringLiteral: errorDescription ?? "Something went wrong.")
+    }
+}
+
 struct RizzResult: Decodable {
     let generationId: String
     let context: String

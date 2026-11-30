@@ -8,6 +8,8 @@ struct SetupView: View {
     @AppStorage("appearance") private var appearance = "system"
     @State private var engine = SharedStore.shared.engine
 
+    @State private var lastError = SharedStore.shared.lastError
+
     var body: some View {
         NavigationStack {
             Form {
@@ -26,6 +28,21 @@ struct SetupView: View {
                 } header: {
                     Text("Server")
                 }
+                if let lastError {
+                    Section {
+                        Text(lastError).font(.footnote).textSelection(.enabled)
+                        Button("Copy") { UIPasteboard.general.string = lastError }
+                        Button("Clear", role: .destructive) {
+                            SharedStore.shared.lastError = nil
+                            self.lastError = nil
+                        }
+                    } header: {
+                        Text("Last Back Tap error")
+                    } footer: {
+                        Text("Send this to whoever runs your Rizzio server; it says exactly what went wrong.")
+                    }
+                }
+
                 Section {
                     Picker("AI", selection: $engine) {
                         Text("Free").tag(Engine.free)
@@ -97,6 +114,7 @@ struct SetupView: View {
             }
             .themedList()
             .navigationTitle("Setup")
+            .onAppear { lastError = SharedStore.shared.lastError }
             .onChange(of: serverURL) { _ in saved = false }
             .onChange(of: appToken) { _ in saved = false }
             .onChange(of: tone) { _ in saved = false }

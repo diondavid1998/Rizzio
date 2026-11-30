@@ -72,6 +72,12 @@ final class SharedStore {
         set { encode(newValue, key: "persona") }
     }
 
+    /// The last Back Tap error, with when it happened, shown in Setup so it can be reported.
+    var lastError: String? {
+        get { defaults.string(forKey: "lastError") }
+        set { defaults.set(newValue, forKey: "lastError") }
+    }
+
     var lastBackTap: LastBackTap? {
         get { decode(LastBackTap.self, key: "lastBackTap") }
         set { encode(newValue, key: "lastBackTap") }
