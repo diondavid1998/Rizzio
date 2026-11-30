@@ -195,7 +195,10 @@ export function createApp({ store, ai, appToken, log = console, hourlyLimit = HO
       // The user is asked how to reply after every screenshot: make sure there are options and a topic.
       raw.read ??= {};
       // "Replying to: ..." is their exact words and nothing else (the model sometimes adds notes in brackets).
-      if (typeof raw.context === "string") raw.context = raw.context.replace(/\s*\((this is|these are|replying|note)[^)]*\)\s*$/i, "").trim();
+      if (typeof raw.context === "string") {
+        const at = raw.context.search(/replying to:/i);
+        raw.context = (at > 0 ? raw.context.slice(at) : raw.context).replace(/\s*\((this is|these are|replying|note)[^)]*\)\s*$/i, "").trim();
+      }
       if (!raw.read.sides?.length) raw.read.sides = DEFAULT_SIDES;
       if (raw.read?.sides?.length && !raw.read.side_topic?.trim()) raw.read.side_topic = "how to reply";
       // Two truths and a lie: one fixed topic, so the app knows to ask "Which one's the lie?".
