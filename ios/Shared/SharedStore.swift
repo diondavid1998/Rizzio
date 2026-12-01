@@ -78,6 +78,12 @@ final class SharedStore {
         set { defaults.set(newValue, forKey: "lastError") }
     }
 
+    /// Set while a Back Tap runs and cleared when it ends; still set later means iOS stopped it mid-run.
+    var backTapStarted: Date? {
+        get { defaults.object(forKey: "backTapStarted") as? Date }
+        set { defaults.set(newValue, forKey: "backTapStarted") }
+    }
+
     var lastBackTap: LastBackTap? {
         get { decode(LastBackTap.self, key: "lastBackTap") }
         set { encode(newValue, key: "lastBackTap") }

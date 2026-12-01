@@ -62,15 +62,7 @@ struct GenerateRepliesIntent: AppIntent {
 
     /// Returns the 5 replies as a list, so the shortcut can show them with "Choose from List" and copy the one you tap.
     func perform() async throws -> some IntentResult & ReturnsValue<[String]> {
-        do {
-            return try await run()
-        } catch {
-            // Tapping outside a question cancels quietly; anything else gets a readable message (and is kept for Setup).
-            if error is CancellationError || "\(error)".localizedCaseInsensitiveContains("cancel") { throw error }
-            let message = (error as? RizzError)?.errorDescription ?? "Rizzio hit a problem: \(String(describing: error).prefix(300))"
-            SharedStore.shared.lastError = "\(Date().formatted(date: .abbreviated, time: .shortened)): \(message)"
-            throw (error as? RizzError) ?? RizzError.server(message)
-        }
+        try await BackTapLog.track { try await run() }
     }
 
     private func run() async throws -> some IntentResult & ReturnsValue<[String]> {
@@ -223,6 +215,10 @@ struct GenerateFromScreenshotsIntent: AppIntent {
     }
 
     func perform() async throws -> some IntentResult & ReturnsValue<[String]> {
+        try await BackTapLog.track { try await run() }
+    }
+
+    private func run() async throws -> some IntentResult & ReturnsValue<[String]> {
         let images = screenshots.suffix(4).compactMap { ImageTools.compressedJPEG(from: $0.data) }
         guard let current = images.last else {
             throw RizzError.server("No screenshots reached Rizzio. In your shortcut, use Select Photos with Select Multiple on, then this action.")
@@ -236,6 +232,33 @@ struct GenerateFromScreenshotsIntent: AppIntent {
             return .result(value: [chosen])
         }
         return .result(value: replies)
+    }
+}
+
+/// Keeps track of Back Tap runs so failures show up in Setup, including ones iOS stops mid-run
+/// (too long, a crash, the shortcut closed), which can't report themselves.
+enum BackTapLog {
+    static func track<T>(_ body: () async throws -> T) async throws -> T {
+        let store = SharedStore.shared
+        store.backTapStarted = Date()
+        defer { store.backTapStarted = nil } // never reached if iOS kills the run, which is how those get noticed
+        do {
+            return try await body()
+        } catch {
+            // Tapping outside a question cancels quietly; anything else gets a readable message (and is kept for Setup).
+            if error is CancellationError || "\(error)".localizedCaseInsensitiveContains("cancel") { throw error }
+            let message = (error as? RizzError)?.errorDescription ?? "Rizzio hit a problem: \(String(describing: error).prefix(300))"
+            store.lastError = "\(Date().formatted(date: .abbreviated, time: .shortened)): \(message)"
+            throw (error as? RizzError) ?? RizzError.server(message)
+        }
+    }
+
+    /// A run that started but never ended (and isn't still going): record it as a failure.
+    static func noteUnfinished() {
+        let store = SharedStore.shared
+        guard let started = store.backTapStarted, Date().timeIntervalSince(started) > 150 else { return }
+        store.lastError = "\(started.formatted(date: .abbreviated, time: .shortened)): That Back Tap didn't finish. It was closed, or iOS stopped it (it took too long or crashed)."
+        store.backTapStarted = nil
     }
 }
 

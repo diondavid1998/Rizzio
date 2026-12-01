@@ -9,6 +9,12 @@ struct SetupView: View {
     @State private var engine = SharedStore.shared.engine
 
     @State private var lastError = SharedStore.shared.lastError
+    @Environment(\.scenePhase) private var scenePhase
+
+    private func refreshLastError() {
+        BackTapLog.noteUnfinished()
+        lastError = SharedStore.shared.lastError
+    }
 
     var body: some View {
         NavigationStack {
@@ -116,7 +122,8 @@ struct SetupView: View {
             }
             .themedList()
             .navigationTitle("Setup")
-            .onAppear { lastError = SharedStore.shared.lastError }
+            .onAppear { refreshLastError() }
+            .onChange(of: scenePhase) { if $0 == .active { refreshLastError() } }
             .onChange(of: serverURL) { _ in saved = false }
             .onChange(of: appToken) { _ in saved = false }
             .onChange(of: tone) { _ in saved = false }
