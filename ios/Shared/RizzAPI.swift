@@ -321,6 +321,13 @@ enum RizzAPI {
         let _: Empty = try await send("PUT", "v1/me", body: MePayload(aboutMe: aboutMe, styleExamples: styleExamples))
     }
 
+    private struct VoiceGuidePayload: Encodable { let voiceGuide: String }
+
+    /// Saves your voice guide (empty clears it). Rizzio follows it in every reply and relearns your voice from it.
+    static func saveVoiceGuide(_ guide: String) async throws {
+        let _: Empty = try await send("PUT", "v1/me", body: VoiceGuidePayload(voiceGuide: guide))
+    }
+
     private struct LearnPayload: Encodable { let image: ImagePayload }
     private struct LearnResult: Decodable { let learned: [String] }
 

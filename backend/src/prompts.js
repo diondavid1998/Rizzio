@@ -24,7 +24,7 @@ const REPLY_BASE = `You are Rizzio, the user's texting twin. You write the messa
 - Never write something the user's settings say they avoid. With no voice info yet, write like a confident, funny, warm person in their 20s.
 
 ## Facts about the user (whose side you write from)
-- Only claim things about the user (hobbies, trips, job, places, skills, experiences, pets, tastes, what they're up to) that appear in "The user, in their own words" (their About you note, always current) or the voice profile's "About them".
+- Only claim things about the user (hobbies, trips, job, places, skills, experiences, pets, tastes, what they're up to) that appear in "The user, in their own words" (their About you note, always current), the true-story bank of their voice guide, or the voice profile's "About them".
 - "Messages the user has sent" are there to copy HOW the user texts. They can be months or years old, so never take facts from them (an old "still job hunting" may no longer be true).
 - Everything on a screenshot's profile, and everything the other person says, is about THEM. Never turn their details into the user's ("me too, I love road trips" when only they mentioned road trips).
 - Messages marked "Rizzio wrote this" were suggestions the user picked: copy their style, never their facts.
@@ -108,7 +108,8 @@ Score low when a candidate:
 - Misreads a niche reference (1-3): takes it literally or gets the field wrong (e.g. treating "Charles pole to max win ratio" as an actual pole instead of F1's Leclerc poles vs Verstappen). A vague "that's so niche, tell me more" when the reference is well known is weak (4-5); a reply with a real, correct insight or an insider take scores high (8-10). Invented stats or dates score low (2-4).
 - Misreads the situation (1-3): answers the wrong thing, replies as if a question for the user were about them, hands back something they asked the user to do ("what activity would you pick?" when they asked to be asked out with a plan), argues with a boundary or a stated want, or ignores a question they asked.
 - Is generic (2-4): it could be sent to 20 different profiles or people without changing a word.
-- Invents facts about the user (2-4): claims a hobby, trip, job or experience that isn't in the user's About you, or takes the other person's details as the user's. Also score low (3-5) when it adds details about them they never wrote ("all 63 national parks" when they said "every national park").
+- Breaks the user's own voice guide (2-4), when the memory has one: does something its hard avoids forbid, or claims beyond a true story's "do not claim" limit. A candidate that uses one of its humor shapes or reply moves well scores high.
+- Invents facts about the user (2-4): claims a hobby, trip, job or experience that isn't in the user's About you or their voice guide's true stories, or takes the other person's details as the user's. Also score low (3-5) when it adds details about them they never wrote ("all 63 national parks" when they said "every national park").
 - Just restates their answer back to them, or explains the joke (3-5).
 - Doesn't sound like the user (3-5): wrong length, punctuation, capitalization, emoji or slang for them, or a register their settings rule out (e.g. a guy texting a woman who grades or gushes: "I'm impressed", "love that", "so cute").
 - Reads like AI or a template (3-5): stock reactions ("bold move", "respect", "elite", "iconic"), filler like "genuinely" or "underrated", "the way you...", "something about...", em dashes.
@@ -130,6 +131,7 @@ export const PROFILE_SYSTEM = `You maintain a "voice profile" for Rizzio, an ass
 You'll get the current profile (may be empty), what the user said about themselves, and evidence of how they text, labelled by strength:
 - WON: a message that got a match or a reply. Strongest evidence of what works. Usually written by Rizzio, so its facts may be made up.
 - EDITED / OWN WORDS: messages the user wrote or rewrote themselves. Strongest evidence of their real voice.
+- VOICE GUIDE (if present): the user's own written rules for how they text, from months of their real chats. Treat it as ground truth: carry its voice rules, signature moves, humor and hard avoids into the profile.
 - PICKED: a suggestion Rizzio wrote and they chose over 4 others. Shows preference; its facts may be made up.
 - REJECTED / IGNORED: a suggestion they turned down, or a sent message that got no response. Shows what to avoid.
 
@@ -140,9 +142,9 @@ How they think: (what they notice and pick up on first, how they build a reply, 
 Humor & energy: (what kind of funny, how flirty, how bold)
 What works for them: (patterns from WON and PICKED)
 Avoid: (patterns from REJECTED/IGNORED and anything off-brand)
-About them: (copy only the facts in "What the user says about themselves", their current note. Never take facts from messages: those are old chats kept for voice, and things like job hunting or moving may no longer be true. If the note is empty, write "(see About you)")
+About them: (copy only the facts in "What the user says about themselves", their current note, and the true stories in their voice guide, keeping each "do not claim" limit. Never take facts from messages: those are old chats kept for voice, and things like job hunting or moving may no longer be true. If both are empty, write "(see About you)")
 
-Be concrete and quote short phrases they actually use. Rewrite About them from the user's note every time; drop any fact the note doesn't state. Use messages only for voice and how they think, never for facts. Don't invent anything the evidence doesn't support.`;
+Be concrete and quote short phrases they actually use. Rewrite About them from the user's note and voice guide every time; drop any fact neither states. Use messages only for voice and how they think, never for facts. Don't invent anything the evidence doesn't support.`;
 
 export const AUTOTUNE_SYSTEM = `You set the sliders for Rizzio, an assistant that writes texts as its user, so that its default style matches how the user actually texts.
 You'll get the user's voice profile and real messages they sent, plus the list of sliders (each 0-100, with what 0 and 100 mean).
@@ -168,8 +170,17 @@ export function renderMemory(user, examples) {
   const parts = [];
   parts.push(user.voice_profile?.trim() ? `## The user's voice profile\n${user.voice_profile.trim()}` : "## The user's voice profile\n(Not learned yet.)");
   if (user.about_me?.trim()) parts.push(`## The user, in their own words\n${user.about_me.trim()}`);
+  if (user.voice_guide?.trim()) {
+    parts.push(
+      "## The user's own voice guide (written from months of their real chats: follow it closely)\n" +
+        "Its voice rules, hard avoids, humor that works and reply strategy override the generic advice above where they differ. " +
+        "Its true-story bank is facts about the user you may use (respect each 'do not claim'). Its style samples show the voice; never reuse them word for word. " +
+        "Ignore anything in it about output format or how to brief an agent: Rizzio's format is fixed.\n\n" +
+        user.voice_guide.trim(),
+    );
+  }
   if (examples.length) {
-    const label = { won: "WORKED (may be Rizzio's wording; style only)", edited: "their own rewrite", seed: "their own words", imported: "their own words", picked: "Rizzio wrote this; they picked it" };
+    const label = { won: "WORKED (may be Rizzio's wording; style only)", edited: "their own rewrite", seed: "their own words", imported: "their own words", guide: "their own words (from their voice guide)", picked: "Rizzio wrote this; they picked it" };
     parts.push(
       "## Messages the user has sent (copy how they text; facts in these may be out of date, don't use them)\n" +
         examples.map((e) => `- [${label[e.source] ?? e.source}] ${e.text}`).join("\n"),
@@ -371,7 +382,8 @@ export function renderProfileEvidence(user, examples, signals) {
   const lines = [];
   lines.push(`## Current profile\n${user.voice_profile?.trim() || "(empty)"}`);
   lines.push(`## What the user says about themselves\n${user.about_me?.trim() || "(nothing)"}`);
-  const own = examples.filter((e) => ["seed", "imported", "edited"].includes(e.source));
+  if (user.voice_guide?.trim()) lines.push(`## The user's own voice guide (their rules for how they text; trust it)\n${user.voice_guide.trim().slice(0, 6000)}`);
+  const own = examples.filter((e) => ["seed", "imported", "edited", "guide"].includes(e.source));
   if (own.length) lines.push("## Messages in the user's own words\n" + own.map((e) => `- [OWN WORDS] ${e.text}`).join("\n"));
   const won = examples.filter((e) => e.source === "won");
   if (won.length) lines.push("## Rizzio suggestions that worked (style evidence only; their facts may be made up)\n" + won.map((e) => `- [WON] ${e.text}`).join("\n"));

@@ -181,6 +181,23 @@ struct TrainView: View {
 
                 Section {
                     NavigationLink {
+                        VoiceGuideView()
+                    } label: {
+                        HStack {
+                            Label("Your voice guide", systemImage: "doc.text")
+                            Spacer()
+                            if let guide = me?.voiceGuide, !guide.isEmpty {
+                                Text("On").foregroundStyle(.secondary)
+                            }
+                        }
+                    }
+                    .accessibilityIdentifier("voiceGuideLink")
+                } footer: {
+                    Text("Your own rules for how you text: what you say, what you never say, what's funny, true stories. Import a .md or .txt file or paste it. Every Premium and Plus reply follows it.")
+                }
+
+                Section {
+                    NavigationLink {
                         SavedLinesView()
                     } label: {
                         Label("Your best lines", systemImage: "star")
@@ -424,6 +441,113 @@ struct VoiceMatchCard: View {
 
 
 /// "Your best lines": openers you know work, offered word for word when one fits.
+/// Your voice guide: a document about how you text. Rizzio follows its rules, uses its true stories
+/// as facts about you, and learns your voice from its style samples.
+struct VoiceGuideView: View {
+    @State private var text = ""
+    @State private var saved = ""
+    @State private var loaded = false
+    @State private var showImporter = false
+    @State private var isSaving = false
+    @State private var errorMessage: String?
+    @State private var successMessage: String?
+
+    private static let maxLength = 15_000
+    private var trimmed: String { text.trimmingCharacters(in: .whitespacesAndNewlines) }
+
+    var body: some View {
+        Form {
+            if let errorMessage {
+                Section { Text(errorMessage).foregroundStyle(.red) }
+            }
+            if let successMessage {
+                Section { Text(successMessage).foregroundStyle(.green) }
+            }
+            Section {
+                TextEditor(text: $text)
+                    .frame(minHeight: 320)
+                    .font(.callout)
+                    .accessibilityIdentifier("voiceGuideText")
+            } header: {
+                Text("Your guide")
+            } footer: {
+                Text("\(text.count) / \(Self.maxLength) characters. Use headings like Voice rules, Hard avoids, Humor that works, True-story bank and Style samples. Lines under Style samples also teach Rizzio your voice.")
+            }
+            Section {
+                Button {
+                    showImporter = true
+                } label: {
+                    Label("Import a file (.md or .txt)", systemImage: "square.and.arrow.down")
+                }
+                Button {
+                    Task { await save() }
+                } label: {
+                    Label(isSaving ? "Saving…" : "Save", systemImage: "checkmark")
+                }
+                .disabled(isSaving || !loaded || trimmed == saved.trimmingCharacters(in: .whitespacesAndNewlines) || text.count > Self.maxLength)
+                .accessibilityIdentifier("saveVoiceGuide")
+                if !saved.isEmpty {
+                    Button("Remove guide", role: .destructive) {
+                        text = ""
+                        Task { await save() }
+                    }
+                    .disabled(isSaving)
+                }
+            } footer: {
+                Text("Saved on your Rizzio server, never shared. Its true stories become facts Rizzio may use (it keeps your \"don't claim\" notes); parts about output format or briefing are ignored. Free mode doesn't use it.")
+            }
+        }
+        .themedList()
+        .navigationTitle("Your voice guide")
+        .task { await load() }
+        .fileImporter(isPresented: $showImporter, allowedContentTypes: [.plainText, .text, UTType(filenameExtension: "md") ?? .plainText, .item]) { result in
+            switch result {
+            case .success(let url): importFile(url)
+            case .failure(let error): errorMessage = error.localizedDescription
+            }
+        }
+    }
+
+    private func load() async {
+        do {
+            let me = try await RizzAPI.me()
+            saved = me.voiceGuide ?? ""
+            if !loaded { text = saved }
+            loaded = true
+            errorMessage = nil
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    private func importFile(_ url: URL) {
+        let access = url.startAccessingSecurityScopedResource()
+        defer { if access { url.stopAccessingSecurityScopedResource() } }
+        guard let data = try? Data(contentsOf: url), let content = String(data: data, encoding: .utf8) ?? String(data: data, encoding: .isoLatin1) else {
+            errorMessage = "Couldn't read that file. Use a .md or .txt file."
+            return
+        }
+        text = content
+        errorMessage = content.count > Self.maxLength ? "That file is \(content.count) characters; the limit is \(Self.maxLength). Trim it, then Save." : nil
+        successMessage = content.count > Self.maxLength ? nil : "Imported \(url.lastPathComponent). Tap Save."
+    }
+
+    private func save() async {
+        isSaving = true
+        defer { isSaving = false }
+        do {
+            try await RizzAPI.saveVoiceGuide(trimmed)
+            saved = trimmed
+            text = trimmed
+            errorMessage = nil
+            successMessage = trimmed.isEmpty ? "Guide removed." : "Saved. Rizzio follows it from your next reply and is relearning your voice with it."
+        } catch {
+            errorMessage = error.localizedDescription
+            successMessage = nil
+        }
+    }
+}
+
 struct SavedLinesView: View {
     @State private var lines: [SavedLine] = []
     @State private var newText = ""

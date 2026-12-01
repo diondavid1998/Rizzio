@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { afterEach, beforeEach, describe, test } from "node:test";
-import { createApp, REBUILD_EVERY, lieStatements } from "../src/app.js";
+import { createApp, REBUILD_EVERY, lieStatements, guideSamples } from "../src/app.js";
 import { openDb, PROFILE_RULES } from "../src/db.js";
 
 const TOKEN = "test-token";
@@ -114,6 +114,61 @@ describe("replies", () => {
     assert.match(sent.requestText, /Tone for this request: flirty/);
     assert.match(sent.requestText, /not who is writing it/);
     assert.match(sent.memory, /Persona settings/);
+  });
+});
+
+describe("voice guide", () => {
+  // Made-up guide: never commit a real user's guide.
+  const GUIDE = [
+    "# Sam's texting guide",
+    "## Voice rules",
+    "- lowercase, no exclamation marks",
+    "## Hard avoids",
+    "- never mention the gym",
+    "## True-story bank",
+    "- Lisbon trip last spring (do not claim: speaking Portuguese)",
+    "## Style samples",
+    '- "ok but the pigeons were plotting"',
+    "- * not a bullet but close",
+    "- that's a felony in three states",
+    "## How I'll brief you",
+    "- give me 3 replies",
+  ].join("\n");
+
+  test("style samples are read from the guide", () => {
+    assert.deepEqual(guideSamples(GUIDE), ["ok but the pigeons were plotting", "* not a bullet but close", "that's a felony in three states"]);
+    assert.deepEqual(guideSamples("no headings here\n- a bullet"), []);
+  });
+
+  test("saved, returned, sent with every reply and the judge, and its samples become examples", async () => {
+    ai.replyTexts = Array.from({ length: 10 }, (_, i) => `candidate ${i}`);
+    ai.judgeReplies = async (args) => {
+      ai.calls.judge = [...(ai.calls.judge ?? []), args];
+      return args.texts.map(() => ({ score: 7, issue: "" }));
+    };
+    await call("PUT", "/v1/me", { voiceGuide: GUIDE });
+    await settle();
+    const me = (await call("GET", "/v1/me")).body;
+    assert.equal(me.voiceGuide, GUIDE);
+    assert.ok(!me.learnedExamples.some((e) => e.source === "guide"), "guide samples are not shown as learned");
+    await call("POST", "/v1/replies", { mode: "prompt", text: "geese. they know what they did." });
+    const sent = ai.calls.replies.at(-1);
+    assert.match(sent.memory, /own voice guide/);
+    assert.match(sent.memory, /never mention the gym/);
+    assert.match(sent.memory, /Lisbon trip/);
+    assert.match(sent.memory, /pigeons were plotting/);
+    assert.match(ai.calls.judge.at(-1).memory, /never mention the gym/);
+  });
+
+  test("replacing or clearing the guide replaces its examples; reset keeps it", async () => {
+    await call("PUT", "/v1/me", { voiceGuide: GUIDE });
+    await call("DELETE", "/v1/me/memory");
+    assert.equal((await call("GET", "/v1/me")).body.voiceGuide, GUIDE);
+    await call("PUT", "/v1/me", { voiceGuide: "" });
+    await settle();
+    await call("POST", "/v1/replies", { mode: "prompt", text: "geese. they know what they did." });
+    const sent = ai.calls.replies.at(-1);
+    assert.doesNotMatch(sent.memory, /own voice guide|pigeons were plotting/);
   });
 });
 

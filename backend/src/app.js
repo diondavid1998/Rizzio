@@ -87,6 +87,23 @@ export function lieStatements(sources) {
   return null;
 }
 
+/** The lines under a "Style samples" heading of a voice guide (bullets, quotes stripped), as the user's own words. */
+export function guideSamples(guide) {
+  const out = [];
+  let inSamples = false;
+  for (const line of String(guide).split(/\r?\n/)) {
+    if (/^#{1,6}\s/.test(line)) {
+      inSamples = /style samples|lines (he|she|they|i) (sent|liked)|messages that worked/i.test(line);
+      continue;
+    }
+    const m = inSamples && /^\s*[-*•]\s+(.+)$/.exec(line);
+    if (!m) continue;
+    const text = m[1].trim().replace(/^["“'‘]+|["”'’]+$/g, "").trim();
+    if (text.length >= 3) out.push(text.slice(0, 500));
+  }
+  return out.slice(0, 40);
+}
+
 /** Ways to reply when the model offered none (so the app can always ask). */
 const DEFAULT_SIDES = [
   { label: "Keep it light", how: "Playful and easy to answer, no big moves." },
@@ -433,6 +450,7 @@ export function createApp({ store, ai, appToken, log = console, hourlyLimit = HO
     const user = store.getUser(req.userId);
     res.json({
       aboutMe: user.about_me,
+      voiceGuide: user.voice_guide ?? "",
       taste: describeTaste(store.getTaste(req.userId)),
       choices: store.getChoices(req.userId),
       styleExamples: store.listExamples(req.userId, "seed").map((e) => e.text),
@@ -440,7 +458,7 @@ export function createApp({ store, ai, appToken, log = console, hourlyLimit = HO
       profileUpdatedAt: user.profile_updated_at,
       learnedExamples: store
         .listExamples(req.userId)
-        .filter((e) => e.source !== "seed")
+        .filter((e) => e.source !== "seed" && e.source !== "guide")
         .slice(0, 30) // a sample; the full list is paged via /v1/me/examples
         .map((e) => ({ id: e.id, text: e.text, source: e.source })),
       stats: store.stats(req.userId),
@@ -470,6 +488,11 @@ export function createApp({ store, ai, appToken, log = console, hourlyLimit = HO
   app.put("/v1/me", (req, res) => {
     const b = req.body ?? {};
     if (typeof b.aboutMe === "string") store.updateAboutMe(req.userId, b.aboutMe.slice(0, 2000));
+    // The user's own voice guide (a document about how they text); its style samples also become examples.
+    if (typeof b.voiceGuide === "string") {
+      const guide = b.voiceGuide.slice(0, 15000);
+      store.updateVoiceGuide(req.userId, guide, guideSamples(guide));
+    }
     if (Array.isArray(b.styleExamples)) {
       const texts = b.styleExamples.filter((t) => typeof t === "string").map((t) => t.slice(0, 500)).slice(0, 40);
       store.setSeedExamples(req.userId, texts);

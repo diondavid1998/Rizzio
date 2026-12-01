@@ -68,6 +68,7 @@ export function openDb(path = ":memory:") {
   // Side sets written alongside a Back Tap stay hidden (out of History and the overused-phrase check) until tapped.
   const genCols = db.prepare("PRAGMA table_info(generations)").all().map((c) => c.name);
   if (!genCols.includes("hidden")) db.exec("ALTER TABLE generations ADD COLUMN hidden INTEGER NOT NULL DEFAULT 0");
+  if (!cols.includes("voice_guide")) db.exec("ALTER TABLE users ADD COLUMN voice_guide TEXT NOT NULL DEFAULT ''");
   if (!cols.includes("choices_json")) db.exec("ALTER TABLE users ADD COLUMN choices_json TEXT");
   if (!cols.includes("taste_json")) db.exec("ALTER TABLE users ADD COLUMN taste_json TEXT");
   if (!cols.includes("profile_rules")) db.exec("ALTER TABLE users ADD COLUMN profile_rules INTEGER NOT NULL DEFAULT 0");
@@ -79,7 +80,7 @@ export const PROFILE_RULES = 2;
 export const SIGNAL_KINDS = ["picked", "edited", "rejected", "match", "replied", "ignored", "redo"];
 
 /** How strongly each source shows the user's real voice (higher = stronger). */
-const SOURCE_RANK = { won: 5, edited: 4, seed: 3, imported: 3, picked: 1 };
+const SOURCE_RANK = { won: 5, edited: 4, guide: 4, seed: 3, imported: 3, picked: 1 };
 
 export class Store {
   constructor(db) {
@@ -101,6 +102,13 @@ export class Store {
 
   updateAboutMe(id, aboutMe) {
     this.db.prepare("UPDATE users SET about_me = ? WHERE id = ?").run(aboutMe, id);
+  }
+
+  /** The user's own voice guide (rules, avoids, humor, true stories), and its style samples as examples. */
+  updateVoiceGuide(id, guide, samples = []) {
+    this.db.prepare("UPDATE users SET voice_guide = ? WHERE id = ?").run(guide, id);
+    this.db.prepare("DELETE FROM examples WHERE user_id = ? AND source = 'guide'").run(id);
+    for (const t of samples) this.addExample(id, t, "guide");
   }
 
   listLines(userId) {
@@ -330,7 +338,7 @@ export class Store {
   /** Forget everything learned (keeps about-me and the hand-written examples). */
   resetLearning(userId) {
     this.db.prepare("DELETE FROM signals WHERE user_id = ?").run(userId);
-    this.db.prepare("DELETE FROM examples WHERE user_id = ? AND source != 'seed'").run(userId);
+    this.db.prepare("DELETE FROM examples WHERE user_id = ? AND source NOT IN ('seed', 'guide')").run(userId);
     this.db.prepare("DELETE FROM generations WHERE user_id = ?").run(userId);
     this.db.prepare("UPDATE users SET voice_profile = '', profile_updated_at = NULL, signals_since_rebuild = 0, taste_json = NULL, choices_json = NULL WHERE id = ?").run(userId);
   }
