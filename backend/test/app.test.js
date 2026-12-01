@@ -18,6 +18,10 @@ class FakeAI {
       replies: this.replyTexts?.map((text) => ({ text, angle: "x" })) ?? Array.from({ length: 5 }, (_, i) => ({ text: `reply ${i}`, angle: `angle ${i}` })),
     };
   }
+  async readScreen(args) {
+    this.calls.read = [...(this.calls.read ?? []), args];
+    return this.readResult ?? { context: "Replying to: Two truths and a lie: I can juggle, I've met Beyonce, I hate pizza (dating profile)", read: { kind: "profile_prompt", visible_hooks: ["Two truths and a lie: I can juggle, I've met Beyonce, I hate pizza", "Photo: at the beach"], sides: [{ label: "Guess", how: "x" }] } };
+  }
   async rewriteTexts(args) {
     this.calls.shorten = [...(this.calls.shorten ?? []), args];
     return args.texts.map((t) => t.slice(0, 100));
@@ -206,6 +210,18 @@ describe("learning loop", () => {
 });
 
 describe("review fixes", () => {
+  test("quick read: options to ask about within seconds, cleaned up like full replies", async () => {
+    await call("PUT", "/v1/me/persona", { persona: { toggles: { noPhotos: true } } });
+    const r = await call("POST", "/v1/read", { mode: "auto", text: "screenshot" });
+    assert.equal(r.status, 200);
+    assert.equal(r.body.context, "Replying to: Two truths and a lie: I can juggle, I've met Beyonce, I hate pizza");
+    assert.equal(r.body.read.side_topic, "which is the lie");
+    assert.deepEqual(r.body.read.sides.map((s) => s.label), ["Lie: I can juggle", "Lie: I've met Beyonce", "Lie: I hate pizza"]);
+    assert.deepEqual(r.body.read.visible_hooks, ["Two truths and a lie: I can juggle, I've met Beyonce, I hate pizza"], "no photos with Scan photos off");
+    assert.match(ai.calls.read.at(-1).requestText, /For now only read/);
+    assert.equal(r.body.replies, undefined);
+  });
+
   test("Two truths options are her exact statements, even if the model mixed in other prompts", async () => {
     assert.deepEqual(lieStatements(["Two truths and a lie: I've climbed in Yosemite, I can't parallel park, I've never seen Titanic"]), ["I've climbed in Yosemite", "I can't parallel park", "I've never seen Titanic"]);
     assert.deepEqual(lieStatements(["Replying to: Two truths and a lie: 1) met Beyonce 2) can juggle 3) hate pizza"]), ["met Beyonce", "can juggle", "hate pizza"]);

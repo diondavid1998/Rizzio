@@ -99,77 +99,132 @@ struct GenerateRepliesIntent: AppIntent {
                 if let id = last.generationId { RizzAPI.feedbackInBackground(.redo, generationId: id) }
             }
         }
-        var batch = try await RizzAPI.generateAndStore(
-            mode: mode, tone: pickedTone, jpeg: jpeg, keepScreenshot: true, instruction: redoNote, previous: avoid, earlier: earlier, looksLike: looksLike
-        )
-        store.clearProfileScreens() // drop anything older builds kept
-
-        // Several prompts or photos on screen: ask which one to reply to.
-        var chosenHook: String? = nil
-        let hooks = (batch.visibleHooks ?? []).filter { !$0.isEmpty }
-        if askWhichPrompt, hooks.count >= 2 {
-            let letRizzio = "Let Rizzio pick"
-            let picked = try await $pickedHook.requestDisambiguation(
-                among: hooks + [letRizzio],
-                dialog: IntentDialog(stringLiteral: "Which one should I reply to?")
-            )
-            if picked != letRizzio {
-                chosenHook = picked
-                batch = try await RizzAPI.generateAndStore(
-                    mode: mode, tone: pickedTone, jpeg: jpeg, keepScreenshot: true, previous: avoid, earlier: earlier, hook: picked, looksLike: looksLike
+        var batch: SuggestionBatch
+        if store.engine != .free {
+            // Premium / Plus: a quick read first (2-4 s) so the first question shows up right away, then the replies
+            // are written once, for the choice made. A long wait before a question gets the shortcut dropped by iOS
+            // (error 4099: the connection to the shortcut was interrupted).
+            var quick = try await RizzAPI.readScreen(mode: mode, jpeg: jpeg, looksLike: looksLike)
+            var chosenHook: String? = nil
+            let hooks = (quick.read?.visible_hooks ?? []).filter { !$0.isEmpty }
+            if askWhichPrompt, hooks.count >= 2 {
+                let letRizzio = "Let Rizzio pick"
+                let picked = try await $pickedHook.requestDisambiguation(
+                    among: hooks + [letRizzio],
+                    dialog: IntentDialog(stringLiteral: "Which one should I reply to?")
                 )
+                if picked != letRizzio {
+                    chosenHook = picked
+                    quick = try await RizzAPI.readScreen(mode: mode, jpeg: jpeg, hook: picked, looksLike: looksLike)
+                }
             }
-        }
-
-        // Ask how to reply after every screenshot: which side of their take (options written for this prompt),
-        // which one's the lie (Two truths and a lie), or ways to reply. Then write the replies from that.
-        let isLieGame = batch.sideTopic == "which is the lie"
-        // Asked after every screenshot (photos on or off): a side when there's a take, otherwise ways to reply.
-        let howToReply = batch.sideTopic == "how to reply"
-        if let topic = batch.sideTopic, !topic.isEmpty, side != .decide {
-            let options = batch.sideOptions ?? []
-            if side == .ask, !options.isEmpty {
-                let decide = isLieGame ? "Let Rizzio guess" : "Let Rizzio decide"
-                let typeOwn = "Type my own…"
-                // Instant answers: the first set's candidates already covered every option, so the server kept
-                // the best replies for each one. Tapping an option switches to those with no new AI request.
-                let firstBatch = batch
-                let picked = try await $pickedSide.requestDisambiguation(
-                    among: options.map(\.label) + [typeOwn, decide],
-                    dialog: IntentDialog(stringLiteral: isLieGame ? "Which one's the lie?" : howToReply ? "How should I reply?" : "\(topic.prefix(1).uppercased() + topic.dropFirst()): which side?")
-                )
-                if picked == typeOwn {
-                    // A text box: say in your own words how to tackle it ("agree but tease her about the 9am").
-                    let typed = try await $myTake.requestValue(IntentDialog(stringLiteral: "How should Rizzio reply? Say it your way"))
-                    let take = typed.trimmingCharacters(in: .whitespacesAndNewlines)
-                    if !take.isEmpty {
-                        batch = try await RizzAPI.generateAndStore(
-                            mode: mode, tone: pickedTone, jpeg: jpeg, keepScreenshot: true,
-                            instruction: "Reply the way the user wants to tackle it: \(take.prefix(250)). All 5 messages follow this.",
-                            previous: avoid, earlier: earlier, stanceTopic: topic, sideOptions: options, hook: chosenHook, looksLike: looksLike
-                        )
-                    }
-                } else if let choice = options.first(where: { $0.label == picked }) {
-                    if let ready = firstBatch.bySide?[choice.label], ready.replies.count >= 3 {
-                        var instant = firstBatch.switched(to: ready, side: choice)
-                        instant.sideTopic = topic
-                        batch = instant
-                        RizzAPI.use(instant, jpeg: jpeg, keepScreenshot: true)
-                        RizzAPI.recordChoiceInBackground(choice.label, generationId: ready.generationId)
+            let topic = quick.read?.side_topic ?? ""
+            let options = quick.read?.sides ?? []
+            var chosenSide: SideChoice? = nil
+            var stance: String? = nil
+            var instruction = redoNote
+            if !topic.isEmpty, side != .decide {
+                if side == .ask, !options.isEmpty {
+                    let isLieGame = topic == "which is the lie"
+                    let decide = isLieGame ? "Let Rizzio guess" : "Let Rizzio decide"
+                    let typeOwn = "Type my own…"
+                    let title = isLieGame ? "Which one's the lie?" : topic == "how to reply" ? "How should I reply?" : "\(topic.prefix(1).uppercased() + topic.dropFirst()): which side?"
+                    let picked = try await $pickedSide.requestDisambiguation(
+                        among: options.map(\.label) + [typeOwn, decide],
+                        dialog: IntentDialog(stringLiteral: title)
+                    )
+                    if picked == typeOwn {
+                        // A text box: say in your own words how to tackle it ("agree but tease her about the 9am").
+                        let take = try await $myTake.requestValue(IntentDialog(stringLiteral: "How should Rizzio reply? Say it your way"))
+                            .trimmingCharacters(in: .whitespacesAndNewlines)
+                        if !take.isEmpty { instruction = "Reply the way the user wants to tackle it: \(take.prefix(250)). All 5 messages follow this." }
                     } else {
-                        batch = try await RizzAPI.generateAndStore(
-                            mode: mode, tone: pickedTone, jpeg: jpeg, keepScreenshot: true, previous: avoid, earlier: earlier,
-                            stanceTopic: topic, side: choice, sideOptions: options, hook: chosenHook, looksLike: looksLike
-                        )
+                        chosenSide = options.first { $0.label == picked } // nil = Let Rizzio decide: best across every option
                     }
                 } else {
-                    batch = firstBatch // Let Rizzio decide: the best 5 across every option
+                    stance = side.stance
                 }
-            } else if let stance = side.stance {
-                batch = try await RizzAPI.generateAndStore(
-                    mode: mode, tone: pickedTone, jpeg: jpeg, keepScreenshot: true, previous: avoid, earlier: earlier,
-                    stance: stance, stanceTopic: topic, sideOptions: options, hook: chosenHook, looksLike: looksLike
+            }
+            batch = try await RizzAPI.generateAndStore(
+                mode: mode, tone: pickedTone, jpeg: jpeg, keepScreenshot: true, instruction: instruction, previous: avoid,
+                earlier: earlier, stance: stance, stanceTopic: topic.isEmpty ? nil : topic, side: chosenSide,
+                sideOptions: options, hook: chosenHook, looksLike: looksLike
+            )
+            store.clearProfileScreens()
+        } else {
+            // Free (Apple Intelligence on the phone): write first, then ask.
+            batch = try await RizzAPI.generateAndStore(
+                mode: mode, tone: pickedTone, jpeg: jpeg, keepScreenshot: true, instruction: redoNote, previous: avoid, earlier: earlier, looksLike: looksLike
+            )
+            store.clearProfileScreens() // drop anything older builds kept
+
+            // Several prompts or photos on screen: ask which one to reply to.
+            var chosenHook: String? = nil
+            let hooks = (batch.visibleHooks ?? []).filter { !$0.isEmpty }
+            if askWhichPrompt, hooks.count >= 2 {
+                let letRizzio = "Let Rizzio pick"
+                let picked = try await $pickedHook.requestDisambiguation(
+                    among: hooks + [letRizzio],
+                    dialog: IntentDialog(stringLiteral: "Which one should I reply to?")
                 )
+                if picked != letRizzio {
+                    chosenHook = picked
+                    batch = try await RizzAPI.generateAndStore(
+                        mode: mode, tone: pickedTone, jpeg: jpeg, keepScreenshot: true, previous: avoid, earlier: earlier, hook: picked, looksLike: looksLike
+                    )
+                }
+            }
+
+            // Ask how to reply after every screenshot: which side of their take (options written for this prompt),
+            // which one's the lie (Two truths and a lie), or ways to reply. Then write the replies from that.
+            let isLieGame = batch.sideTopic == "which is the lie"
+            // Asked after every screenshot (photos on or off): a side when there's a take, otherwise ways to reply.
+            let howToReply = batch.sideTopic == "how to reply"
+            if let topic = batch.sideTopic, !topic.isEmpty, side != .decide {
+                let options = batch.sideOptions ?? []
+                if side == .ask, !options.isEmpty {
+                    let decide = isLieGame ? "Let Rizzio guess" : "Let Rizzio decide"
+                    let typeOwn = "Type my own…"
+                    // Instant answers: the first set's candidates already covered every option, so the server kept
+                    // the best replies for each one. Tapping an option switches to those with no new AI request.
+                    let firstBatch = batch
+                    let picked = try await $pickedSide.requestDisambiguation(
+                        among: options.map(\.label) + [typeOwn, decide],
+                        dialog: IntentDialog(stringLiteral: isLieGame ? "Which one's the lie?" : howToReply ? "How should I reply?" : "\(topic.prefix(1).uppercased() + topic.dropFirst()): which side?")
+                    )
+                    if picked == typeOwn {
+                        // A text box: say in your own words how to tackle it ("agree but tease her about the 9am").
+                        let typed = try await $myTake.requestValue(IntentDialog(stringLiteral: "How should Rizzio reply? Say it your way"))
+                        let take = typed.trimmingCharacters(in: .whitespacesAndNewlines)
+                        if !take.isEmpty {
+                            batch = try await RizzAPI.generateAndStore(
+                                mode: mode, tone: pickedTone, jpeg: jpeg, keepScreenshot: true,
+                                instruction: "Reply the way the user wants to tackle it: \(take.prefix(250)). All 5 messages follow this.",
+                                previous: avoid, earlier: earlier, stanceTopic: topic, sideOptions: options, hook: chosenHook, looksLike: looksLike
+                            )
+                        }
+                    } else if let choice = options.first(where: { $0.label == picked }) {
+                        if let ready = firstBatch.bySide?[choice.label], ready.replies.count >= 3 {
+                            var instant = firstBatch.switched(to: ready, side: choice)
+                            instant.sideTopic = topic
+                            batch = instant
+                            RizzAPI.use(instant, jpeg: jpeg, keepScreenshot: true)
+                            RizzAPI.recordChoiceInBackground(choice.label, generationId: ready.generationId)
+                        } else {
+                            batch = try await RizzAPI.generateAndStore(
+                                mode: mode, tone: pickedTone, jpeg: jpeg, keepScreenshot: true, previous: avoid, earlier: earlier,
+                                stanceTopic: topic, side: choice, sideOptions: options, hook: chosenHook, looksLike: looksLike
+                            )
+                        }
+                    } else {
+                        batch = firstBatch // Let Rizzio decide: the best 5 across every option
+                    }
+                } else if let stance = side.stance {
+                    batch = try await RizzAPI.generateAndStore(
+                        mode: mode, tone: pickedTone, jpeg: jpeg, keepScreenshot: true, previous: avoid, earlier: earlier,
+                        stance: stance, stanceTopic: topic, sideOptions: options, hook: chosenHook, looksLike: looksLike
+                    )
+                }
             }
         }
         guard !batch.replies.isEmpty else { throw RizzError.server("No replies this time. Try another screenshot.") }
@@ -247,7 +302,12 @@ enum BackTapLog {
         } catch {
             // Tapping outside a question cancels quietly; anything else gets a readable message (and is kept for Setup).
             if error is CancellationError || "\(error)".localizedCaseInsensitiveContains("cancel") { throw error }
-            let message = (error as? RizzError)?.errorDescription ?? "Rizzio hit a problem: \(String(describing: error).prefix(300))"
+            let ns = error as NSError
+            let interrupted = ns.domain == NSCocoaErrorDomain && (ns.code == 4097 || ns.code == 4099)
+            let message = (error as? RizzError)?.errorDescription
+                ?? (interrupted
+                    ? "Back Tap was interrupted: iOS closed the shortcut while Rizzio was working. Any replies already written are in the Rizzio keyboard."
+                    : "Rizzio hit a problem: \(String(describing: error).prefix(300))")
             store.lastError = "\(Date().formatted(date: .abbreviated, time: .shortened)): \(message)"
             throw (error as? RizzError) ?? RizzError.server(message)
         }

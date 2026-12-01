@@ -91,6 +91,20 @@ enum RizzAPI {
         return try await send("POST", "v1/replies", body: payload, timeout: 60)
     }
 
+    /// What a quick read of the screen found (no replies yet): the prompt, what's on screen and the options to ask about.
+    struct QuickRead: Decodable {
+        let context: String
+        var read: RizzResult.ReadInfo? = nil
+    }
+
+    /// Quick read (a few seconds), so Back Tap can ask its first question right away.
+    static func readScreen(mode: RizzMode, jpeg: Data?, text: String? = nil, hook: String? = nil, looksLike: String? = nil) async throws -> QuickRead {
+        struct Body: Encodable { let mode: RizzMode; let image: ImagePayload?; let text: String?; let hook: String?; let looksLike: String? }
+        let body = Body(mode: mode, image: jpeg.map { ImagePayload(data: $0.base64EncodedString(), mediaType: "image/jpeg") },
+                        text: text, hook: hook, looksLike: looksLike)
+        return try await send("POST", "v1/read", body: body, timeout: 30)
+    }
+
     /// Generates and saves the result so the keyboard picks it up.
     @discardableResult
     static func generateAndStore(

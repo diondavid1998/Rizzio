@@ -73,6 +73,23 @@ const REPLY_SCHEMA = {
   additionalProperties: false,
 };
 
+/** The quick read: just what's on screen and the options to ask about (a small slice of REPLY_SCHEMA). */
+const READ_KEYS = ["hook", "visible_hooks", "kind", "reference", "side_topic", "sides"];
+const READ_SCHEMA = {
+  type: "object",
+  properties: {
+    read: {
+      type: "object",
+      properties: Object.fromEntries(READ_KEYS.map((k) => [k, REPLY_SCHEMA.properties.read.properties[k]])),
+      required: READ_KEYS,
+      additionalProperties: false,
+    },
+    context: REPLY_SCHEMA.properties.context,
+  },
+  required: ["read", "context"],
+  additionalProperties: false,
+};
+
 const JUDGE_SCHEMA = {
   type: "object",
   properties: {
@@ -254,6 +271,24 @@ export class ClaudeAI {
       effort, // medium: reading who is asking whom for what needs real thinking, even for text-only prompts
     });
     return { context: out.context, read: out.read, replies: out.replies.slice(0, CANDIDATES) };
+  }
+
+  /** Quick read of the screen (no replies): fast, so Back Tap can ask its first question within seconds. */
+  async readScreen({ memory, requestText, image, plus = false }) {
+    const content = [];
+    if (image) content.push(ClaudeAI.#image(image));
+    content.push({ type: "text", text: requestText });
+    const out = await this.#call({
+      model: plus ? this.plusModel : this.model,
+      system: [
+        { type: "text", text: REPLY_SYSTEM, cache_control: { type: "ephemeral" } },
+        { type: "text", text: memory, cache_control: { type: "ephemeral" } },
+      ],
+      content,
+      schema: READ_SCHEMA,
+      effort: "low",
+    });
+    return { context: out.context, read: out.read };
   }
 
   /**

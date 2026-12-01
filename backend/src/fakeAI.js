@@ -15,6 +15,10 @@ export class FakeAI {
     };
   }
 
+  async readScreen() {
+    return { context: "Replying to: Typical Sunday: naps", read: { kind: "profile_prompt", hook: "Typical Sunday: naps", visible_hooks: ["Typical Sunday: naps"], reference: "", side_topic: "naps", sides: [{ label: "Defend naps", how: "x" }, { label: "Tease the naps", how: "y" }] } };
+  }
+
   async rewriteTexts({ texts }) {
     return texts.map((t) => t.slice(0, 140));
   }
