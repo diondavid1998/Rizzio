@@ -1,6 +1,7 @@
 import Foundation
 import UIKit
 import Vision
+import ImageIO
 #if canImport(FoundationModels)
 import FoundationModels
 #endif
@@ -57,13 +58,24 @@ enum OnDeviceAI {
     }
 
     /// Reads a screenshot. In chats, text on the right is yours and text on the left is theirs.
-    static func read(_ imageData: Data) throws -> [ChatLine] {
-        guard let cgImage = UIImage(data: imageData)?.cgImage else { throw RizzError.server("Couldn't read that screenshot.") }
-        let request = VNRecognizeTextRequest()
-        request.recognitionLevel = .accurate
-        request.usesLanguageCorrection = true
-        try VNImageRequestHandler(cgImage: cgImage).perform([request])
-        let observations = (request.results ?? [])
+    /// fast: a quick, low-memory read (enough to tell a chat from a profile). Memory is released right after,
+    /// since iOS stops a Back Tap that uses too much memory in the background.
+    static func read(_ imageData: Data, fast: Bool = false) throws -> [ChatLine] {
+        let found: [VNRecognizedTextObservation] = try autoreleasepool {
+            guard let source = CGImageSourceCreateWithData(imageData as CFData, nil),
+                  let cgImage = CGImageSourceCreateThumbnailAtIndex(source, 0, [
+                      kCGImageSourceCreateThumbnailFromImageAlways: true,
+                      kCGImageSourceThumbnailMaxPixelSize: fast ? 900 : 1600,
+                      kCGImageSourceCreateThumbnailWithTransform: true,
+                  ] as CFDictionary)
+            else { throw RizzError.server("Couldn't read that screenshot.") }
+            let request = VNRecognizeTextRequest()
+            request.recognitionLevel = fast ? .fast : .accurate
+            request.usesLanguageCorrection = !fast
+            try VNImageRequestHandler(cgImage: cgImage).perform([request])
+            return request.results ?? []
+        }
+        let observations = found
             .filter { $0.boundingBox.maxY < 0.94 } // skip the status bar
             .sorted { $0.boundingBox.maxY > $1.boundingBox.maxY } // top to bottom (Vision's origin is bottom-left)
 

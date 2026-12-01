@@ -161,7 +161,7 @@ enum RizzAPI {
         }
         // Did one of Rizzio's earlier lines get an answer? The phone reads the chat bubbles itself (no AI cost),
         // and the server matches them against what Rizzio wrote.
-        if let jpeg, !speculative { reportOutcomesInBackground(jpeg) }
+        if let jpeg, !speculative, looksLike != "profile" { reportOutcomesInBackground(jpeg) } // profiles have no chat to check
         let batch = SuggestionBatch(
             generationId: result.generationId.isEmpty ? nil : result.generationId,
             context: result.context,

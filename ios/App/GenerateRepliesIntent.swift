@@ -83,7 +83,7 @@ struct GenerateRepliesIntent: AppIntent {
         let earlier: [Data] = []
         let pickedTone = tone.flatMap { Tone(rawValue: $0.rawValue) }
         // A quick on-phone read (no AI): bubbles on both sides means a chat. Profiles get lighter, faster thinking.
-        let looksLike: String? = mode == .auto ? ((try? OnDeviceAI.read(jpeg)).map { lines in
+        let looksLike: String? = mode == .auto ? ((try? OnDeviceAI.read(jpeg, fast: true)).map { lines in
             lines.contains { $0.side == .me } && lines.contains { $0.side == .them } ? "chat" : "profile"
         }) : nil
         // Back Tapped the same screen again within 3 minutes: the last replies (or their angle) didn't work.
