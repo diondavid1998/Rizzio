@@ -210,6 +210,13 @@ describe("learning loop", () => {
 });
 
 describe("review fixes", () => {
+  test("Replying to: a trailing 'This is a dating profile...' sentence is stripped too", async () => {
+    ai.readResult = { context: "Replying to: The kindest thing someone has ever done for me: is like my comment on letterboxd even though it wasn't funny. This is a dating profile (Hinge-style prompt with a photo).", read: { kind: "profile_prompt", sides: [{ label: "Ask about the comment", how: "x" }] } };
+    const r = await call("POST", "/v1/read", { mode: "auto", text: "screenshot" });
+    assert.equal(r.body.context, "Replying to: The kindest thing someone has ever done for me: is like my comment on letterboxd even though it wasn't funny");
+    delete ai.readResult;
+  });
+
   test("quick read: options to ask about within seconds, cleaned up like full replies", async () => {
     await call("PUT", "/v1/me/persona", { persona: { toggles: { noPhotos: true } } });
     const r = await call("POST", "/v1/read", { mode: "auto", text: "screenshot" });

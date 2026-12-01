@@ -46,7 +46,10 @@ function normalizeRead(raw, { persona, hook, text, mode }) {
   // "Replying to: ..." is their exact words and nothing else (the model sometimes adds notes in brackets).
   if (typeof raw.context === "string") {
     const at = raw.context.search(/replying to:/i);
-    raw.context = (at > 0 ? raw.context.slice(at) : raw.context).replace(/\s*\([^)]*\b(dating profile|comments?|replies|reply|match|first message|this is|these are|note)\b[^)]*\)\s*$/i, "").trim();
+    raw.context = (at > 0 ? raw.context.slice(at) : raw.context)
+      .replace(/[.\s]+(This is|These are|It's an?|Note:)\s+[^.]*\b(dating profile|hinge|prompt|comments?|replies|chat)\b[\s\S]*$/i, "")
+      .replace(/\s*\([^)]*\b(dating profile|comments?|replies|reply|match|first message|this is|these are|note)\b[^)]*\)\s*$/i, "")
+      .trim();
   }
   if (!raw.read.sides?.length) raw.read.sides = DEFAULT_SIDES;
   if (raw.read?.sides?.length && !raw.read.side_topic?.trim()) raw.read.side_topic = "how to reply";
