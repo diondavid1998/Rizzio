@@ -61,7 +61,7 @@ struct GenerateRepliesIntent: AppIntent {
     var pickedHook: String
 
     /// Returns the 5 replies as a list, so the shortcut can show them with "Choose from List" and copy the one you tap.
-    func perform() async throws -> some IntentResult & ReturnsValue<[String]> & ProvidesDialog & ShowsSnippetView {
+    func perform() async throws -> some IntentResult & ReturnsValue<[String]> {
         do {
             return try await run()
         } catch {
@@ -73,7 +73,7 @@ struct GenerateRepliesIntent: AppIntent {
         }
     }
 
-    private func run() async throws -> some IntentResult & ReturnsValue<[String]> & ProvidesDialog & ShowsSnippetView {
+    private func run() async throws -> some IntentResult & ReturnsValue<[String]> {
         // The connected Screenshot, or else an image on the clipboard (when the shortcut copies it there).
         let raw = screenshot?.data ?? UIPasteboard.general.image?.pngData()
         guard let raw, let jpeg = ImageTools.compressedJPEG(from: raw) else {
@@ -184,13 +184,12 @@ struct GenerateRepliesIntent: AppIntent {
         let replies = batch.replies.map(\.text)
         store.lastBackTap = LastBackTap(date: Date(), fingerprint: fingerprint ?? [], generationId: batch.generationId, replies: replies, picked: false)
         let winNote = (batch.wins ?? 0) > 0 ? "Nice, one of your Rizzio lines got a reply. Rizzio learned from it.\n" : ""
-        if pickHere, let chosen = try await PickAndCopy.run(replies: replies, batch: batch, param: $pickedReply) {
-            return .result(value: [chosen], dialog: IntentDialog(stringLiteral: winNote + "Copied. Paste it in Hinge."), view: RepliesSnippet(replies: [chosen]))
+        // No card after picking: a result card only lets the next shortcut step (Copy to Clipboard) run once
+        // you tap Done, and swiping it away stops the shortcut. So the pick goes straight on to that step.
+        if pickHere, let chosen = try await PickAndCopy.run(replies: replies, batch: batch, param: $pickedReply, note: winNote) {
+            return .result(value: [chosen])
         }
-        // A card with the 5 replies numbered 1-5, one per line (plain dialogs merge lines into a paragraph),
-        // then the shortcut's Choose from List lets you pick one to copy.
-        let spoken = replies.enumerated().map { "\($0.offset + 1). \($0.element)" }.joined(separator: "\n")
-        return .result(value: replies, dialog: IntentDialog(full: LocalizedStringResource(stringLiteral: spoken), supporting: "Your replies"), view: RepliesSnippet(replies: replies))
+        return .result(value: replies) // Pick and copy off: the shortcut's Choose from List shows them
     }
 }
 
@@ -223,7 +222,7 @@ struct GenerateFromScreenshotsIntent: AppIntent {
         }
     }
 
-    func perform() async throws -> some IntentResult & ReturnsValue<[String]> & ProvidesDialog & ShowsSnippetView {
+    func perform() async throws -> some IntentResult & ReturnsValue<[String]> {
         let images = screenshots.suffix(4).compactMap { ImageTools.compressedJPEG(from: $0.data) }
         guard let current = images.last else {
             throw RizzError.server("No screenshots reached Rizzio. In your shortcut, use Select Photos with Select Multiple on, then this action.")
@@ -234,10 +233,9 @@ struct GenerateFromScreenshotsIntent: AppIntent {
         guard !batch.replies.isEmpty else { throw RizzError.server("No replies this time. Try other screenshots.") }
         let replies = batch.replies.map(\.text)
         if pickHere, let chosen = try await PickAndCopy.run(replies: replies, batch: batch, param: $pickedReply) {
-            return .result(value: [chosen], dialog: IntentDialog(stringLiteral: "Copied. Paste it in Hinge."), view: RepliesSnippet(replies: [chosen]))
+            return .result(value: [chosen])
         }
-        let spoken = replies.enumerated().map { "\($0.offset + 1). \($0.element)" }.joined(separator: "\n")
-        return .result(value: replies, dialog: IntentDialog(full: LocalizedStringResource(stringLiteral: spoken), supporting: "Your replies"), view: RepliesSnippet(replies: replies))
+        return .result(value: replies)
     }
 }
 
@@ -247,9 +245,9 @@ struct GenerateFromScreenshotsIntent: AppIntent {
 /// iOS asks "Allow Paste?" whenever an app reads what another app copied, so Rizzio does the picking itself
 /// instead of checking the clipboard afterwards.
 enum PickAndCopy {
-    static func run(replies: [String], batch: SuggestionBatch, param: IntentParameter<String>) async throws -> String? {
+    static func run(replies: [String], batch: SuggestionBatch, param: IntentParameter<String>, note: String = "") async throws -> String? {
         let numbered = replies.enumerated().map { "\($0.offset + 1). \($0.element)" }
-        let picked = try await param.requestDisambiguation(among: numbered, dialog: IntentDialog(stringLiteral: "Which one? It'll be copied"))
+        let picked = try await param.requestDisambiguation(among: numbered, dialog: IntentDialog(stringLiteral: note + "Which one? It'll be copied"))
         guard let index = numbered.firstIndex(of: picked) else { return nil }
         let chosen = replies[index]
         await MainActor.run { UIPasteboard.general.string = chosen }
