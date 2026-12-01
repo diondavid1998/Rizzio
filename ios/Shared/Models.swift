@@ -234,3 +234,42 @@ struct HistoryItem: Decodable, Identifiable {
     var outcome: String? { signals.last(where: { ["match", "replied", "ignored"].contains($0.kind) })?.kind }
     var rejected: Set<Int> { Set(signals.filter { $0.kind == "rejected" }.compactMap(\.replyIndex)) }
 }
+
+/// "Rate my profile": the server's review of your own Hinge profile.
+struct ProfileReview: Codable, Equatable {
+    struct Section: Codable, Equatable { let name: String; let score: Int; let note: String }
+    struct AuditRow: Codable, Equatable { let field: String; let now: String; let verdict: String; let why: String }
+    struct Fix: Codable, Equatable { let fix: String; let why: String }
+    struct PhotoSlot: Codable, Equatable { let photo: String; let job: String }
+    struct Option: Codable, Equatable { let text: String; let why: String; let onlyIfTrue: Bool; let chars: Int }
+    struct PromptPlan: Codable, Equatable {
+        let prompt: String
+        let current: String
+        /// keep, fix, swap (for newPrompt) or add
+        let verdict: String
+        let newPrompt: String
+        let options: [Option]
+        /// 1-based option Rizzio would use (0 when there are no options).
+        let pick: Int
+    }
+    struct Progress: Codable, Equatable { let item: String; let status: String; let note: String }
+
+    let score: Int
+    let headline: String
+    let strengths: [String]
+    let sections: [Section]
+    let audit: [AuditRow]
+    let fixes: [Fix]
+    let photoOrder: [PhotoSlot]
+    let missingPhotos: [String]
+    let prompts: [PromptPlan]
+    let questions: [String]
+    let habits: [String]
+    let progress: [Progress]
+    let charLimit: Int
+}
+
+struct ProfileReviewResponse: Decodable {
+    let review: ProfileReview?
+    let reviewedAt: String?
+}

@@ -321,6 +321,28 @@ enum RizzAPI {
         let _: Empty = try await send("PUT", "v1/me", body: MePayload(aboutMe: aboutMe, styleExamples: styleExamples))
     }
 
+    // MARK: Rate my profile
+
+    private struct ReviewPayload: Encodable {
+        let images: [ImagePayload]
+        let goal: String
+        let context: String
+        let answers: String
+        let fresh: Bool
+    }
+
+    /// The last review of your Hinge profile (nil review if there isn't one yet).
+    static func profileReview() async throws -> ProfileReviewResponse {
+        try await send("GET", "v1/profile/review")
+    }
+
+    /// Rates your own Hinge profile from screenshots (JPEGs, top to bottom). fresh: don't compare with the last review.
+    static func reviewProfile(screenshots: [Data], goal: String, context: String, answers: String, fresh: Bool) async throws -> ProfileReviewResponse {
+        let images = screenshots.map { ImagePayload(data: $0.base64EncodedString(), mediaType: "image/jpeg") }
+        let body = ReviewPayload(images: images, goal: goal, context: context, answers: answers, fresh: fresh)
+        return try await send("POST", "v1/profile/review", body: body, timeout: 240)
+    }
+
     private struct VoiceGuidePayload: Encodable { let voiceGuide: String }
 
     /// Saves your voice guide (empty clears it). Rizzio follows it in every reply and relearns your voice from it.

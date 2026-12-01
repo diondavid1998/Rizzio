@@ -122,6 +122,24 @@ final class RizzioUITests: XCTestCase {
         XCTAssertEqual(status, 200, "Couldn't seed a suggestion on the test server")
     }
 
+    /// Rates a (fake) profile on the test server, so the Profile tab has a review to show.
+    func seedProfileReview() throws {
+        var req = URLRequest(url: URL(string: Self.server + "/v1/profile/review")!)
+        req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.setValue("Bearer \(Self.token)", forHTTPHeaderField: "Authorization")
+        req.setValue(userId, forHTTPHeaderField: "X-Rizzio-User")
+        req.httpBody = #"{"images":[{"data":"ZmFrZQ==","mediaType":"image/jpeg"}],"goal":"matches"}"#.data(using: .utf8)
+        let done = expectation(description: "seed review")
+        var status = 0
+        URLSession.shared.dataTask(with: req) { _, resp, _ in
+            status = (resp as? HTTPURLResponse)?.statusCode ?? 0
+            done.fulfill()
+        }.resume()
+        wait(for: [done], timeout: 15)
+        XCTAssertEqual(status, 200, "Couldn't seed a profile review on the test server")
+    }
+
     // MARK: Tests
 
     func test1_SetupSavesServer() {
@@ -299,11 +317,31 @@ final class RizzioUITests: XCTestCase {
     }
 
     func test7_AllTabsLoadWithoutErrors() {
-        for name in ["Persona", "Train", "History", "Setup"] {
+        for name in ["Persona", "Train", "Profile", "History", "Setup"] {
             tab(name)
             sleep(2)
             assertNoConnectionErrors()
         }
+    }
+
+    func test9_ProfileReviewShowsAndCopies() throws {
+        tab("Profile")
+        waitFor(element("rateProfile"))
+        XCTAssertFalse(element("rateProfile").isEnabled, "Needs screenshots first")
+        assertNoConnectionErrors()
+
+        try seedProfileReview()
+        app.terminate()
+        app.launch()
+        tab("Profile")
+        waitFor(anyText(containing: "lead photo hides your eyes"))
+        snap("09-profile-score")
+        reveal(anyText(containing: "Move the rooftop photo"))
+        reveal(anyText(containing: "Fake option one")).tap()
+        waitFor(anyText(containing: "Copied"), 5)
+        reveal(anyText(containing: "only if true"))
+        snap("09-profile-prompts")
+        reveal(element("profileAnswers"))
     }
 
     /// Screenshots of every main screen in light and dark mode, for design review.

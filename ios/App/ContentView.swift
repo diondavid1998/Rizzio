@@ -1,7 +1,7 @@
 import SwiftUI
 
 struct ContentView: View {
-    private enum Tab { case persona, train, history, setup }
+    private enum Tab { case persona, train, profile, history, setup }
     // First launch (no server yet): open on Setup instead of a screen full of connection errors.
     @State private var tab: Tab = SharedStore.shared.isConfigured ? .persona : .setup
 
@@ -13,6 +13,9 @@ struct ContentView: View {
             TrainView()
                 .tabItem { Label("Train", systemImage: "square.and.arrow.up") }
                 .tag(Tab.train)
+            ProfileView()
+                .tabItem { Label("Profile", systemImage: "person.crop.square") }
+                .tag(Tab.profile)
             HistoryView()
                 .tabItem { Label("History", systemImage: "clock") }
                 .tag(Tab.history)

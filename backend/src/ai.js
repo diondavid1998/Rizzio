@@ -1,6 +1,7 @@
 import Anthropic from "@anthropic-ai/sdk";
 import { SLIDERS } from "./persona.js";
 import { ABOUT_SYSTEM, AUTOTUNE_SYSTEM, EXTRACT_SYSTEM, JUDGE_SYSTEM, PROFILE_SYSTEM, REPLY_SYSTEM } from "./prompts.js";
+import { PROFILE_REVIEW_SCHEMA, PROFILE_REVIEW_SYSTEM } from "./profileReview.js";
 
 /** How a reply responds to what was said. The model picks one per reply and must use at least 4 different ones. */
 export const REPLY_FORMS = [
@@ -172,8 +173,8 @@ export class ClaudeAI {
    */
   static VARIANTS = ["full", "no-fallback", "plain-json"];
 
-  #request(variant, { system, content, schema, effort, model = this.model }) {
-    const base = { model, max_tokens: 8000, system, messages: [{ role: "user", content }] };
+  #request(variant, { system, content, schema, effort, model = this.model, maxTokens = 8000 }) {
+    const base = { model, max_tokens: maxTokens, system, messages: [{ role: "user", content }] };
     if (variant === "full") {
       return this.client.beta.messages.create({
         ...base,
@@ -346,6 +347,26 @@ export class ClaudeAI {
       effort: "low",
     });
     return out.texts;
+  }
+
+  /**
+   * Rates the user's own Hinge profile from screenshots (top to bottom) and rewrites its prompts in their voice.
+   * memory: their voice profile, About you, voice guide and persona, so the rewrites sound like them and stay true.
+   */
+  async reviewProfile({ memory, requestText, images, plus = false }) {
+    const content = images.map((img) => ClaudeAI.#image(img));
+    content.push({ type: "text", text: requestText });
+    return this.#call({
+      model: plus ? this.plusModel : this.model,
+      system: [
+        { type: "text", text: PROFILE_REVIEW_SYSTEM, cache_control: { type: "ephemeral" } },
+        { type: "text", text: memory, cache_control: { type: "ephemeral" } },
+      ],
+      content,
+      schema: PROFILE_REVIEW_SCHEMA,
+      effort: "medium",
+      maxTokens: 16000, // a full review with thinking runs long; 8000 could cut it off mid-JSON
+    });
   }
 
   /** Drafts the About you note from what the user's own messages say about them. */

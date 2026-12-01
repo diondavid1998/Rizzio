@@ -9,6 +9,7 @@ import { inspiration, related, renderInspiration } from "./corpus.js";
 import { HINGE_CHAR_LIMIT } from "./playbook.js";
 import { choose, describeTaste, emptyTaste, learn, learnRedo } from "./rank.js";
 import { findOutcomes } from "./outcomes.js";
+import { MAX_PROFILE_SCREENSHOTS, normalizeReview, overLimit, renderReviewRequest } from "./profileReview.js";
 import { OPENERS, STOCK_PHRASES, renderChoices, openerUsage, overusedPhrases, phrasesIn, renderOpenerUsage, renderAutoTuneEvidence, renderMemory, renderProfileEvidence, renderReplyRequest } from "./prompts.js";
 
 const MODES = ["auto", "prompt", "chat", "draft"];
@@ -566,6 +567,52 @@ export function createApp({ store, ai, appToken, log = console, hourlyLimit = HO
       for (const m of messages) store.addExample(req.userId, m, "imported");
       if (messages.length) rebuildInBackground(req.userId);
       res.json({ learned: messages });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  // ---- Rate my profile: the user's own Hinge profile, scored, with fixes and prompt rewrites in their voice ----
+
+  app.get("/v1/profile/review", (req, res) => {
+    res.json(store.getProfileReview(req.userId) ?? { review: null, reviewedAt: null });
+  });
+
+  app.post("/v1/profile/review", rateLimit, async (req, res, next) => {
+    try {
+      const b = req.body ?? {};
+      if (!Array.isArray(b.images) || !b.images.length) return res.status(400).json({ error: "Add screenshots of your Hinge profile, top to bottom." });
+      if (b.images.length > MAX_PROFILE_SCREENSHOTS) return res.status(400).json({ error: `Up to ${MAX_PROFILE_SCREENSHOTS} screenshots.` });
+      const images = b.images.map(parseImage);
+      if (images.some((img) => !img)) return res.status(400).json({ error: "One of the screenshots is empty." });
+      const plus = req.get("x-rizzio-tier") === "plus";
+      const user = store.getUser(req.userId);
+      const persona = sanitizePersona(store.getPersona(req.userId));
+      // Their voice, About you, voice guide and persona: the prompt rewrites must sound like them and stay true.
+      const memory = [renderMemory(user, store.bestExamples(req.userId, 25, { ownWordsOnly: true })), renderPersona(persona)].filter(Boolean).join("\n\n");
+      const previous = b.fresh ? null : store.getProfileReview(req.userId);
+      const requestText = renderReviewRequest({ goal: b.goal, context: str(b.context, 600), answers: str(b.answers, 2000), previous, screenshots: images.length });
+      const review = normalizeReview(await ai.reviewProfile({ memory, requestText, images, plus }));
+      // Hinge cuts prompt answers at its limit: shorten any option that's over, keeping the joke and the voice.
+      const over = overLimit(review);
+      if (over.length && ai.rewriteTexts) {
+        try {
+          const texts = await ai.rewriteTexts({
+            memory,
+            plus,
+            texts: over.map((x) => review.prompts[x.p].options[x.o].text),
+            instruction: `These are Hinge prompt answers. Shorten each to ${review.charLimit} characters or fewer, keeping its meaning, its joke and the user's voice.`,
+          });
+          over.forEach((x, k) => {
+            const t = String(texts?.[k] ?? "").trim();
+            if (t && [...t].length <= review.charLimit) Object.assign(review.prompts[x.p].options[x.o], { text: t, chars: [...t].length });
+          });
+        } catch (err) {
+          log.warn?.(`Couldn't shorten prompt options: ${err.message}`); // the app shows the count in red
+        }
+      }
+      store.setProfileReview(req.userId, review);
+      res.json(store.getProfileReview(req.userId));
     } catch (err) {
       next(err);
     }

@@ -15,6 +15,38 @@ export class FakeAI {
     };
   }
 
+  async reviewProfile({ requestText }) {
+    const recheck = requestText.includes("previous review");
+    return {
+      score: 6,
+      headline: "Fake review: good prompts, but the lead photo hides your eyes.",
+      strengths: ["Specific prompts", "Varied settings"],
+      sections: [
+        { name: "Photos", score: 5, note: "Sunglasses on the lead photo." },
+        { name: "Prompts", score: 7, note: "Specific and easy to reply to." },
+        { name: "Basics", score: 6, note: "Dating intention is set." },
+      ],
+      audit: [
+        { field: "Photo 1", now: "Beach, sunglasses", verdict: "fix", why: "Eyes hidden on the lead photo." },
+        { field: "Prompt: Typical Sunday", now: "naps", verdict: "fix", why: "Too short to reply to." },
+      ],
+      fixes: [{ fix: "Move the rooftop photo (Photo 3) to first", why: "Only clear-face photo." }],
+      photo_order: [{ photo: "Rooftop, smiling (now Photo 3)", job: "Clear face" }],
+      missing_photos: ["Full body"],
+      prompts: [{
+        prompt: "Typical Sunday", current: "naps", verdict: "fix", new_prompt: "",
+        options: [
+          { text: "Fake option one: farmers market, then a nap I'll deny taking", why: "specific", only_if_true: false },
+          { text: "Fake option two: pancakes or waffles? Choose wisely", why: "a choice", only_if_true: true },
+        ],
+        pick: 1,
+      }],
+      questions: ["What did you do last weekend?"],
+      habits: ["Comment on every like."],
+      progress: recheck ? [{ item: "Move the rooftop photo to first", status: "done", note: "" }] : [],
+    };
+  }
+
   async readScreen() {
     return { context: "Replying to: Typical Sunday: naps", read: { kind: "profile_prompt", hook: "Typical Sunday: naps", visible_hooks: ["Typical Sunday: naps"], reference: "", side_topic: "naps", sides: [{ label: "Defend naps", how: "x" }, { label: "Tease the naps", how: "y" }] } };
   }

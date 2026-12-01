@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { afterEach, beforeEach, describe, test } from "node:test";
 import { createApp, REBUILD_EVERY, lieStatements, guideSamples } from "../src/app.js";
 import { openDb, PROFILE_RULES } from "../src/db.js";
+import { normalizeReview } from "../src/profileReview.js";
 
 const TOKEN = "test-token";
 const USER = "user-1234-abcd";
@@ -169,6 +170,70 @@ describe("voice guide", () => {
     await call("POST", "/v1/replies", { mode: "prompt", text: "geese. they know what they did." });
     const sent = ai.calls.replies.at(-1);
     assert.doesNotMatch(sent.memory, /own voice guide|pigeons were plotting/);
+  });
+});
+
+describe("rate my profile", () => {
+  const IMG = { data: Buffer.from("fake").toString("base64"), mediaType: "image/jpeg" };
+  const long = "x".repeat(170);
+  const fakeReview = (over = {}) => ({
+    score: 14, headline: "Good bones, weak lead photo.", strengths: ["Specific prompts"],
+    sections: [{ name: "Photos", score: 4, note: "Sunglasses first." }, { name: "Nope", score: 5, note: "" }],
+    audit: [{ field: "Photo 1", now: "Beach, sunglasses", verdict: "fix", why: "Eyes hidden." }],
+    fixes: [{ fix: "Lead with the rooftop photo", why: "Clear face." }],
+    photo_order: [{ photo: "Rooftop (now Photo 3)", job: "Clear face" }], missing_photos: ["Full body"],
+    prompts: [{ prompt: "Typical Sunday", current: "naps", verdict: "fix", new_prompt: "ignored unless swap", options: [{ text: "farmers market, then a nap I deny", why: "specific", only_if_true: false }, { text: long, why: "long", only_if_true: true }], pick: 9 }],
+    questions: ["What did you do last weekend?"], habits: ["Comment on every like."], progress: [],
+    ...over,
+  });
+
+  test("checks the screenshots", async () => {
+    assert.equal((await call("POST", "/v1/profile/review", {})).status, 400);
+    assert.equal((await call("POST", "/v1/profile/review", { images: Array(13).fill(IMG) })).status, 400);
+    assert.equal((await call("GET", "/v1/profile/review")).body.review, null);
+  });
+
+  test("rates with the user's voice and guide, fits Hinge's limit, saves it, and re-checks against the last one", async () => {
+    ai.reviewProfile = async (args) => {
+      ai.calls.review = [...(ai.calls.review ?? []), args];
+      return fakeReview();
+    };
+    await call("PUT", "/v1/me", { aboutMe: "nurse in nyc, climbs", voiceGuide: "## Hard avoids\n- never mention the gym" });
+    const r = await call("POST", "/v1/profile/review", { images: [IMG, IMG], goal: "right_people", context: "29, few likes", answers: "I make sourdough" }, { headers: { "x-rizzio-tier": "plus" } });
+    assert.equal(r.status, 200);
+    const sent = ai.calls.review[0];
+    assert.equal(sent.images.length, 2);
+    assert.equal(sent.plus, true);
+    assert.match(sent.memory, /nurse in nyc/);
+    assert.match(sent.memory, /never mention the gym/);
+    assert.match(sent.requestText, /actually date/);
+    assert.match(sent.requestText, /29, few likes/);
+    assert.match(sent.requestText, /I make sourdough/);
+    assert.match(sent.requestText, /no previous review/);
+    const review = r.body.review;
+    assert.equal(review.score, 10, "clamped to 1-10");
+    assert.deepEqual(review.sections.map((x) => x.name), ["Photos"]);
+    const p = review.prompts[0];
+    assert.equal(p.pick, 1, "out-of-range pick falls back to the first option");
+    assert.equal(p.newPrompt, "", "new_prompt only for a swap");
+    assert.ok(p.options.every((o) => o.chars <= 150), "over-limit options are shortened");
+    assert.equal(p.options[1].onlyIfTrue, true);
+    assert.ok(r.body.reviewedAt);
+    assert.equal((await call("GET", "/v1/profile/review")).body.review.headline, "Good bones, weak lead photo.");
+
+    await call("POST", "/v1/profile/review", { images: [IMG] });
+    assert.match(ai.calls.review[1].requestText, /previous review .*score 10\/10/s);
+    assert.match(ai.calls.review[1].requestText, /Lead with the rooftop photo/);
+    await call("POST", "/v1/profile/review", { images: [IMG], fresh: true });
+    assert.match(ai.calls.review[2].requestText, /no previous review/);
+  });
+
+  test("normalizes a sparse answer without crashing", () => {
+    const r = normalizeReview({ prompts: [{ options: [] }], score: "x" });
+    assert.equal(r.score, 1);
+    assert.equal(r.prompts[0].pick, 0);
+    assert.deepEqual(r.fixes, []);
+    assert.equal(r.charLimit, 150);
   });
 });
 

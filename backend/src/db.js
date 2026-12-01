@@ -68,6 +68,7 @@ export function openDb(path = ":memory:") {
   // Side sets written alongside a Back Tap stay hidden (out of History and the overused-phrase check) until tapped.
   const genCols = db.prepare("PRAGMA table_info(generations)").all().map((c) => c.name);
   if (!genCols.includes("hidden")) db.exec("ALTER TABLE generations ADD COLUMN hidden INTEGER NOT NULL DEFAULT 0");
+  if (!cols.includes("profile_review_json")) db.exec("ALTER TABLE users ADD COLUMN profile_review_json TEXT");
   if (!cols.includes("voice_guide")) db.exec("ALTER TABLE users ADD COLUMN voice_guide TEXT NOT NULL DEFAULT ''");
   if (!cols.includes("choices_json")) db.exec("ALTER TABLE users ADD COLUMN choices_json TEXT");
   if (!cols.includes("taste_json")) db.exec("ALTER TABLE users ADD COLUMN taste_json TEXT");
@@ -102,6 +103,20 @@ export class Store {
 
   updateAboutMe(id, aboutMe) {
     this.db.prepare("UPDATE users SET about_me = ? WHERE id = ?").run(aboutMe, id);
+  }
+
+  /** The last "Rate my profile" result, kept so the next one can check what changed. */
+  getProfileReview(id) {
+    const row = this.db.prepare("SELECT profile_review_json FROM users WHERE id = ?").get(id);
+    try {
+      return row?.profile_review_json ? JSON.parse(row.profile_review_json) : null;
+    } catch {
+      return null;
+    }
+  }
+
+  setProfileReview(id, review) {
+    this.db.prepare("UPDATE users SET profile_review_json = ? WHERE id = ?").run(JSON.stringify({ review, reviewedAt: new Date().toISOString() }), id);
   }
 
   /** The user's own voice guide (rules, avoids, humor, true stories), and its style samples as examples. */
