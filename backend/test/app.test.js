@@ -665,16 +665,43 @@ describe("persona", () => {
   });
 
   test("a reply that still uses a stock phrase is rewritten; ones the user says are left alone", async () => {
-    ai.replyTexts = ["that's a bold pick, why pineapple", "ok but why", "this is a hostage situation", "lol fair", "say more"];
+    ai.replyTexts = ["that's a bold pick, why pineapple", "why though", "this is a hostage situation", "lol fair", "say more"];
     const r = await call("POST", "/v1/replies", { mode: "prompt", text: "pineapple pizza" });
     assert.deepEqual(ai.calls.rewrite.at(-1).texts, ["that's a bold pick, why pineapple", "this is a hostage situation"]);
     assert.equal(r.body.replies[0].text, "why pineapple");
     assert.equal(r.body.replies[2].text, "this is a problem");
-    assert.equal(r.body.replies[1].text, "ok but why");
+    assert.equal(r.body.replies[1].text, "why though");
     store.addExamplesBulk(USER, ["9am is a hostage situation", "that's a bold pick"], "imported");
     const before = ai.calls.rewrite.length;
     await call("POST", "/v1/replies", { mode: "prompt", text: "pineapple pizza again" });
     assert.equal(ai.calls.rewrite.length, before, "the user's own phrases are fine");
+  });
+
+  test("a first comment doesn't open with 'ok but' or 'ok because' out of nowhere; chats and pushback on a take still can", async () => {
+    const origGen = ai.generateReplies.bind(ai);
+    let read = { kind: "photo", stage: "first_comment", side_topic: "", sides: [] };
+    ai.generateReplies = async (args) => ({ ...(await origGen(args)), read: structuredClone(read) });
+    // A photo: nothing before the comment to push back on or explain.
+    ai.replyTexts = ["ok but that view", "Ok, because this dog is unreal", "where was this taken?", "but the hat though", "that dog runs the house"];
+    await call("POST", "/v1/replies", { mode: "auto", text: "Photo: hiking with a dog" });
+    assert.deepEqual(ai.calls.rewrite.at(-1).texts, ["ok but that view", "Ok, because this dog is unreal", "but the hat though"]);
+    assert.deepEqual(ai.calls.rewrite.at(-1).phrases, ["ok but", "ok because", "but"]);
+    // A chat: there's a message to answer, so "ok but" is fine.
+    read = { kind: "story_or_statement", stage: "getting_to_know" };
+    const before = ai.calls.rewrite.length;
+    ai.replyTexts = ["ok but how was the hike", "b", "c", "d", "e"];
+    await call("POST", "/v1/replies", { mode: "chat", text: "Them: went hiking with my dog" });
+    assert.equal(ai.calls.rewrite.length, before, "in a chat there's something to answer");
+    // A prompt with a take: "ok but" pushes back on it; "ok because" still makes no sense.
+    read = { kind: "profile_prompt", stage: "first_comment", side_topic: "pineapple belongs on pizza", sides: [{ label: "Agree", how: "x" }, { label: "Disagree", how: "y" }] };
+    ai.replyTexts = ["ok but pineapple is a crime", "ok because same", "c", "d", "e"];
+    await call("POST", "/v1/replies", { mode: "prompt", text: "Hot take: pineapple belongs on pizza" });
+    assert.deepEqual(ai.calls.rewrite.at(-1).texts, ["ok because same"]);
+    // A prompt with no take to push back on: "ok but" is out of nowhere.
+    read = { kind: "profile_prompt", stage: "first_comment", side_topic: "", sides: [] };
+    ai.replyTexts = ["ok but where do you hike", "c", "d", "e", "f"];
+    await call("POST", "/v1/replies", { mode: "prompt", text: "I love hiking" });
+    assert.deepEqual(ai.calls.rewrite.at(-1).texts, ["ok but where do you hike"]);
   });
 
   test("a guy messaging women: the model is told so, and gushing reactions are rewritten", async () => {

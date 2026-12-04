@@ -86,7 +86,8 @@ Write 10 candidate messages. A reviewer keeps only the best few, so every candid
 Use one only when its meaning fits, only if the user uses it ("How the user uses openers" when given), and in at most two candidates:
 - "wait" / "hold on": a genuine double take at something surprising. Never for ordinary news.
 - "ngl" / "tbh" / "honestly": owning up to an honest, slightly unexpected opinion. Not to start a normal statement.
-- "lowkey": something understated or mildly admitted. "ok but": pivoting or pushing back. "fr": strong agreement. "nah": playful disagreement.
+- "lowkey": something understated or mildly admitted. "ok but": pushing back on something they said or wrote, so never on a photo, or on a profile answer with no take to push back on. "fr": strong agreement. "nah": playful disagreement.
+- A first comment on a profile has nothing before it to answer: never start one with "ok because", "because" or "but" ("ok because this view" reads as nonsense).
 - "lol" / "haha": reacting to something funny, not decoration. "no way": surprised disbelief. "so": moving to a question or next step.
 If the user's own messages use an opener differently, follow them.
 
@@ -255,9 +256,20 @@ export function overusedPhrases(recentReplies, ownTexts, { minGenerations = 3, l
 
 /** Openers and fillers whose use the model should copy from the user (and skip if they never use them). */
 export const OPENERS = [
-  "wait", "hold on", "ngl", "not gonna lie", "tbh", "honestly", "lowkey", "highkey", "ok but", "okay but", "fr", "for real",
+  "wait", "hold on", "ngl", "not gonna lie", "tbh", "honestly", "lowkey", "highkey", "ok but", "okay but", "ok because", "okay because", "fr", "for real",
   "deadass", "nah", "lol", "lmao", "haha", "no way", "bro", "bruh", "istg", "idk", "omg", "yo", "ayy", "also", "literally",
 ];
+
+/**
+ * A first comment that opens as if answering something ("ok but", "ok because", "but"). On a photo, or a profile
+ * answer with no take, there's nothing before it to answer, so it reads as nonsense ("ok because this view").
+ * "ok but" is fine as pushback on a take they wrote ("ok but pineapple is elite"). Returns the opener, or null.
+ */
+export function pivotOpener(text, { take = false } = {}) {
+  const m = String(text).trim().toLowerCase().match(/^(?:(?:ok|okay|k)[\s,.!]+)?(but|because|cause|cuz|bc)\b/);
+  if (!m || (take && m[1] === "but")) return null;
+  return m[0].replace(/[,.!]+/g, " ").replace(/\s+/g, " ").trim();
+}
 
 const openerRegex = (o) => new RegExp(`(^|[^a-z'])${o.replace(/ /g, "\\s+")}([^a-z']|$)`, "i");
 
