@@ -181,9 +181,8 @@ struct YouView: View {
     private var settingsCard: some View {
         VStack(spacing: 0) {
             NavigationLink { PersonaView() } label: {
-                CardRow(title: "Persona", subtitle: "Sliders, rules and test drive") {
-                    Text(VibeCard.summary(for: persona)).font(.subheadline).foregroundStyle(Theme.muted).lineLimit(1)
-                }
+                // The vibe is already in the chips above, so the row keeps its subtitle on one line.
+                CardRow(title: "Persona", subtitle: "Sliders, rules and test drive") { EmptyView() }
             }
             .buttonStyle(.plain)
             .accessibilityIdentifier("you.persona")

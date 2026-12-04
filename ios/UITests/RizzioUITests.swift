@@ -220,6 +220,7 @@ final class RizzioUITests: XCTestCase {
     }
 
     func test2_PersonaPresetsTogglesAndSave() {
+        executionTimeAllowance = 900 // the longest test: it scrolls the whole Persona form several times
         openYou("you.persona")
         waitFor(text(containing: "YOUR STYLE"))
         assertNoConnectionErrors()
