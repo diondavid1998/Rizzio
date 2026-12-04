@@ -62,7 +62,13 @@ struct GenerateRepliesIntent: AppIntent {
 
     /// Returns the 5 replies as a list, so the shortcut can show them with "Choose from List" and copy the one you tap.
     func perform() async throws -> some IntentResult & ReturnsValue<[String]> {
-        try await BackTapLog.track { try await run() }
+        try await BackTapLog.track(progress: reportedProgress) { try await run() }
+    }
+
+    /// iOS 17+: the progress Shortcuts watches (see Heartbeat).
+    private var reportedProgress: Progress? {
+        if #available(iOS 17.0, *) { return progress }
+        return nil
     }
 
     private func run() async throws -> some IntentResult & ReturnsValue<[String]> {
@@ -109,12 +115,14 @@ struct GenerateRepliesIntent: AppIntent {
             let hooks = (quick.read?.visible_hooks ?? []).filter { !$0.isEmpty }
             if askWhichPrompt, hooks.count >= 2 {
                 let letRizzio = "Let Rizzio pick"
+                BackTapLog.step("waiting for you to pick a prompt", asking: true)
                 let picked = try await $pickedHook.requestDisambiguation(
                     among: hooks + [letRizzio],
                     dialog: IntentDialog(stringLiteral: "Which one should I reply to?")
                 )
                 if picked != letRizzio {
                     chosenHook = picked
+                    BackTapLog.step("reading the prompt you picked")
                     quick = try await RizzAPI.readScreen(mode: mode, jpeg: jpeg, hook: picked, looksLike: looksLike)
                 }
             }
@@ -129,12 +137,14 @@ struct GenerateRepliesIntent: AppIntent {
                     let decide = isLieGame ? "Let Rizzio guess" : "Let Rizzio decide"
                     let typeOwn = "Type my own…"
                     let title = isLieGame ? "Which one's the lie?" : topic == "how to reply" ? "How should I reply?" : "\(topic.prefix(1).uppercased() + topic.dropFirst()): which side?"
+                    BackTapLog.step("waiting for you to pick a side", asking: true)
                     let picked = try await $pickedSide.requestDisambiguation(
                         among: options.map(\.label) + [typeOwn, decide],
                         dialog: IntentDialog(stringLiteral: title)
                     )
                     if picked == typeOwn {
                         // A text box: say in your own words how to tackle it ("agree but tease her about the 9am").
+                        BackTapLog.step("waiting for your own take", asking: true)
                         let take = try await $myTake.requestValue(IntentDialog(stringLiteral: "How should Rizzio reply? Say it your way"))
                             .trimmingCharacters(in: .whitespacesAndNewlines)
                         if !take.isEmpty { instruction = "Reply the way the user wants to tackle it: \(take.prefix(250)). All 5 messages follow this." }
@@ -145,6 +155,7 @@ struct GenerateRepliesIntent: AppIntent {
                     stance = side.stance
                 }
             }
+            BackTapLog.step("writing replies")
             batch = try await RizzAPI.generateAndStore(
                 mode: mode, tone: pickedTone, jpeg: jpeg, keepScreenshot: true, instruction: instruction, previous: avoid,
                 earlier: earlier, stance: stance, stanceTopic: topic.isEmpty ? nil : topic, side: chosenSide,
@@ -153,6 +164,7 @@ struct GenerateRepliesIntent: AppIntent {
             store.clearProfileScreens()
         } else {
             // Free (Apple Intelligence on the phone): write first, then ask.
+            BackTapLog.step("writing replies")
             batch = try await RizzAPI.generateAndStore(
                 mode: mode, tone: pickedTone, jpeg: jpeg, keepScreenshot: true, instruction: redoNote, previous: avoid, earlier: earlier, looksLike: looksLike
             )
@@ -163,12 +175,14 @@ struct GenerateRepliesIntent: AppIntent {
             let hooks = (batch.visibleHooks ?? []).filter { !$0.isEmpty }
             if askWhichPrompt, hooks.count >= 2 {
                 let letRizzio = "Let Rizzio pick"
+                BackTapLog.step("waiting for you to pick a prompt", asking: true)
                 let picked = try await $pickedHook.requestDisambiguation(
                     among: hooks + [letRizzio],
                     dialog: IntentDialog(stringLiteral: "Which one should I reply to?")
                 )
                 if picked != letRizzio {
                     chosenHook = picked
+                    BackTapLog.step("writing replies")
                     batch = try await RizzAPI.generateAndStore(
                         mode: mode, tone: pickedTone, jpeg: jpeg, keepScreenshot: true, previous: avoid, earlier: earlier, hook: picked, looksLike: looksLike
                     )
@@ -188,15 +202,18 @@ struct GenerateRepliesIntent: AppIntent {
                     // Instant answers: the first set's candidates already covered every option, so the server kept
                     // the best replies for each one. Tapping an option switches to those with no new AI request.
                     let firstBatch = batch
+                    BackTapLog.step("waiting for you to pick a side", asking: true)
                     let picked = try await $pickedSide.requestDisambiguation(
                         among: options.map(\.label) + [typeOwn, decide],
                         dialog: IntentDialog(stringLiteral: isLieGame ? "Which one's the lie?" : howToReply ? "How should I reply?" : "\(topic.prefix(1).uppercased() + topic.dropFirst()): which side?")
                     )
                     if picked == typeOwn {
                         // A text box: say in your own words how to tackle it ("agree but tease her about the 9am").
+                        BackTapLog.step("waiting for your own take", asking: true)
                         let typed = try await $myTake.requestValue(IntentDialog(stringLiteral: "How should Rizzio reply? Say it your way"))
                         let take = typed.trimmingCharacters(in: .whitespacesAndNewlines)
                         if !take.isEmpty {
+                            BackTapLog.step("writing replies")
                             batch = try await RizzAPI.generateAndStore(
                                 mode: mode, tone: pickedTone, jpeg: jpeg, keepScreenshot: true,
                                 instruction: "Reply the way the user wants to tackle it: \(take.prefix(250)). All 5 messages follow this.",
@@ -211,6 +228,7 @@ struct GenerateRepliesIntent: AppIntent {
                             RizzAPI.use(instant, jpeg: jpeg, keepScreenshot: true)
                             RizzAPI.recordChoiceInBackground(choice.label, generationId: ready.generationId)
                         } else {
+                            BackTapLog.step("writing replies")
                             batch = try await RizzAPI.generateAndStore(
                                 mode: mode, tone: pickedTone, jpeg: jpeg, keepScreenshot: true, previous: avoid, earlier: earlier,
                                 stanceTopic: topic, side: choice, sideOptions: options, hook: chosenHook, looksLike: looksLike
@@ -220,6 +238,7 @@ struct GenerateRepliesIntent: AppIntent {
                         batch = firstBatch // Let Rizzio decide: the best 5 across every option
                     }
                 } else if let stance = side.stance {
+                    BackTapLog.step("writing replies")
                     batch = try await RizzAPI.generateAndStore(
                         mode: mode, tone: pickedTone, jpeg: jpeg, keepScreenshot: true, previous: avoid, earlier: earlier,
                         stance: stance, stanceTopic: topic, sideOptions: options, hook: chosenHook, looksLike: looksLike
@@ -270,7 +289,13 @@ struct GenerateFromScreenshotsIntent: AppIntent {
     }
 
     func perform() async throws -> some IntentResult & ReturnsValue<[String]> {
-        try await BackTapLog.track { try await run() }
+        try await BackTapLog.track(progress: reportedProgress) { try await run() }
+    }
+
+    /// iOS 17+: the progress Shortcuts watches (see Heartbeat).
+    private var reportedProgress: Progress? {
+        if #available(iOS 17.0, *) { return progress }
+        return nil
     }
 
     private func run() async throws -> some IntentResult & ReturnsValue<[String]> {
@@ -278,6 +303,7 @@ struct GenerateFromScreenshotsIntent: AppIntent {
         guard let current = images.last else {
             throw RizzError.server("No screenshots reached Rizzio. In your shortcut, use Select Photos with Select Multiple on, then this action.")
         }
+        BackTapLog.step("writing replies")
         let batch = try await RizzAPI.generateAndStore(
             mode: .prompt, tone: tone.flatMap { Tone(rawValue: $0.rawValue) }, jpeg: current, keepScreenshot: true, earlier: Array(images.dropLast())
         )
@@ -293,36 +319,92 @@ struct GenerateFromScreenshotsIntent: AppIntent {
 /// Keeps track of Back Tap runs so failures show up in Setup, including ones iOS stops mid-run
 /// (too long, a crash, the shortcut closed), which can't report themselves.
 enum BackTapLog {
-    static func track<T>(_ body: () async throws -> T) async throws -> T {
+    /// What the run is doing now, so a failure says where it stopped ("while writing replies").
+    /// asking: a question is up, waiting on you (tapping outside it cancels on purpose).
+    static func step(_ doing: String, asking: Bool = false) {
         let store = SharedStore.shared
-        store.backTapStarted = Date()
-        defer { store.backTapStarted = nil } // never reached if iOS kills the run, which is how those get noticed
+        store.backTapStep = doing
+        store.backTapAsking = asking
+    }
+
+    static func track<T>(progress: Progress?, _ body: () async throws -> T) async throws -> T {
+        let store = SharedStore.shared
+        let started = Date()
+        store.backTapStarted = started
+        step("reading the screenshot")
+        let heartbeat = progress.map(Heartbeat.start)
+        defer { // never reached if iOS kills the run, which is how those get noticed
+            heartbeat?.cancel()
+            store.backTapStarted = nil
+            store.backTapStep = nil
+            store.backTapAsking = false
+        }
         do {
             return try await body()
         } catch {
-            // Tapping outside a question cancels quietly; anything else gets a readable message (and is kept for Setup).
-            if error is CancellationError || "\(error)".localizedCaseInsensitiveContains("cancel") { throw error }
+            let seconds = Int(Date().timeIntervalSince(started))
+            let doing = store.backTapStep ?? "working"
+            if error is CancellationError || "\(error)".localizedCaseInsensitiveContains("cancel") {
+                // Tapping outside a question ends quietly. A long run cancelled in the middle of work is
+                // most likely iOS's time limit, so that one is kept for Setup.
+                if !store.backTapAsking, seconds >= 20 {
+                    record("Back Tap stopped \(seconds) s in, while \(doing): it was closed, or iOS stopped it for taking too long. Any replies already written are in the Rizzio keyboard.")
+                }
+                throw error
+            }
             let ns = error as NSError
             let interrupted = ns.domain == NSCocoaErrorDomain && (ns.code == 4097 || ns.code == 4099)
             let message = (error as? RizzError)?.errorDescription
                 ?? (interrupted
-                    ? "Back Tap was interrupted: iOS closed the shortcut while Rizzio was working. Any replies already written are in the Rizzio keyboard."
+                    ? "Back Tap was interrupted \(seconds) s in, while \(doing): iOS closed the shortcut. Any replies already written are in the Rizzio keyboard."
                     : "Rizzio hit a problem: \(String(describing: error).prefix(300))")
-            store.lastError = "\(Date().formatted(date: .abbreviated, time: .shortened)): \(message)"
-            store.lastErrorAt = Date()
+            record(message)
             throw (error as? RizzError) ?? RizzError.server(message)
         }
+    }
+
+    private static func record(_ message: String) {
+        let store = SharedStore.shared
+        store.lastError = "\(Date().formatted(date: .abbreviated, time: .shortened)): \(message)"
+        store.lastErrorAt = Date()
     }
 
     /// A run that started but never ended (and isn't still going): record it as a failure.
     static func noteUnfinished() {
         let store = SharedStore.shared
         guard let started = store.backTapStarted, Date().timeIntervalSince(started) > 150 else { return }
-        store.lastError = "\(started.formatted(date: .abbreviated, time: .shortened)): That Back Tap didn't finish. It was closed, or iOS stopped it (it took too long or crashed)."
+        let doing = store.backTapStep.map { " while \($0)" } ?? ""
+        store.lastError = "\(started.formatted(date: .abbreviated, time: .shortened)): That Back Tap didn't finish: it stopped\(doing). It was closed, or iOS stopped it (it took too long or crashed)."
         store.lastErrorAt = started
         store.backTapStarted = nil
+        store.backTapStep = nil
+        store.backTapAsking = false
     }
 }
+
+/// Reports a little progress every second while Back Tap runs. iOS can stop an App Intent that goes about
+/// 30 seconds without reporting progress (error 4099, "the connection to the shortcut was interrupted"),
+/// and writing replies alone takes 10-30 s, on top of the time you spend on the questions.
+enum Heartbeat {
+    static func start(_ progress: Progress) -> Task<Void, Never> {
+        progress.totalUnitCount = 100
+        progress.completedUnitCount = 0
+        return Task.detached {
+            while !Task.isCancelled {
+                // Creep forward without ever finishing: near the end, widen the total so it keeps moving.
+                if progress.completedUnitCount >= progress.totalUnitCount - 5 { progress.totalUnitCount += 50 }
+                progress.completedUnitCount += 1
+                try? await Task.sleep(nanoseconds: 1_000_000_000)
+            }
+        }
+    }
+}
+
+@available(iOS 17.0, *)
+extension GenerateRepliesIntent: ProgressReportingIntent {}
+
+@available(iOS 17.0, *)
+extension GenerateFromScreenshotsIntent: ProgressReportingIntent {}
 
 /// Shows the replies to tap, tries to copy the one you pick, and tells Rizzio it was your pick (trains the ranking).
 /// The intent returns only that reply, so a Copy to Clipboard step after it copies it reliably: iOS doesn't
@@ -332,8 +414,10 @@ enum BackTapLog {
 enum PickAndCopy {
     static func run(replies: [String], batch: SuggestionBatch, param: IntentParameter<String>, note: String = "") async throws -> String? {
         let numbered = replies.enumerated().map { "\($0.offset + 1). \($0.element)" }
+        BackTapLog.step("waiting for you to pick a reply", asking: true)
         let picked = try await param.requestDisambiguation(among: numbered, dialog: IntentDialog(stringLiteral: note + "Which one? It'll be copied"))
         guard let index = numbered.firstIndex(of: picked) else { return nil }
+        BackTapLog.step("saving your pick")
         let chosen = replies[index]
         await MainActor.run { UIPasteboard.general.string = chosen }
         SharedStore.shared.lastBackTap?.picked = true

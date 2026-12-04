@@ -90,6 +90,17 @@ final class SharedStore {
         set { defaults.set(newValue, forKey: "backTapStarted") }
     }
 
+    /// What the running Back Tap is doing ("writing replies"), and whether that's a question waiting on you.
+    var backTapStep: String? {
+        get { defaults.string(forKey: "backTapStep") }
+        set { defaults.set(newValue, forKey: "backTapStep") }
+    }
+
+    var backTapAsking: Bool {
+        get { defaults.bool(forKey: "backTapAsking") }
+        set { defaults.set(newValue, forKey: "backTapAsking") }
+    }
+
     var lastBackTap: LastBackTap? {
         get { decode(LastBackTap.self, key: "lastBackTap") }
         set { encode(newValue, key: "lastBackTap") }
