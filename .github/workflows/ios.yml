@@ -142,6 +142,9 @@ jobs:
           fi
           echo "Using simulator $UDID"
           echo "udid=$UDID" >> "$GITHUB_OUTPUT"
+          # Boot it now, so the first test's app launch doesn't time out waiting for the simulator.
+          xcrun simctl boot "$UDID" || true
+          xcrun simctl bootstatus "$UDID" -b
 
       - name: Run UI tests
         working-directory: ios
@@ -155,8 +158,9 @@ jobs:
             -scheme Rizzio \
             -destination "id=${{ steps.sim.outputs.udid }}" \
             -resultBundlePath "$RUNNER_TEMP/UITests.xcresult" \
+            -test-timeouts-enabled YES -default-test-execution-time-allowance 300 -maximum-test-execution-time-allowance 480 \
             CODE_SIGN_IDENTITY=- CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM= PROVISIONING_PROFILE_SPECIFIER= \
-            | tee "$RUNNER_TEMP/uitest.log" | grep -E "Test Case|error:|\*\* TEST" || true
+            | tee "$RUNNER_TEMP/uitest.log" | grep --line-buffered -E "Test Case|error:|\*\* TEST" || true
           grep -q "\*\* TEST SUCCEEDED \*\*" "$RUNNER_TEMP/uitest.log"
 
       - name: Test summary
@@ -175,7 +179,7 @@ jobs:
           path: ${{ runner.temp }}/screenshots
 
       - name: Upload full test results
-        if: failure()
+        if: failure() || cancelled()
         uses: actions/upload-artifact@v4
         with:
           name: ui-test-results
