@@ -309,6 +309,7 @@ enum BackTapLog {
                     ? "Back Tap was interrupted: iOS closed the shortcut while Rizzio was working. Any replies already written are in the Rizzio keyboard."
                     : "Rizzio hit a problem: \(String(describing: error).prefix(300))")
             store.lastError = "\(Date().formatted(date: .abbreviated, time: .shortened)): \(message)"
+            store.lastErrorAt = Date()
             throw (error as? RizzError) ?? RizzError.server(message)
         }
     }
@@ -318,6 +319,7 @@ enum BackTapLog {
         let store = SharedStore.shared
         guard let started = store.backTapStarted, Date().timeIntervalSince(started) > 150 else { return }
         store.lastError = "\(started.formatted(date: .abbreviated, time: .shortened)): That Back Tap didn't finish. It was closed, or iOS stopped it (it took too long or crashed)."
+        store.lastErrorAt = started
         store.backTapStarted = nil
     }
 }

@@ -12,7 +12,8 @@ struct PersonaView: View {
     private var hasChanges: Bool { persona != saved }
 
     var body: some View {
-        NavigationStack {
+        // Pushed from You, inside its navigation stack.
+        Group {
             Form {
                 if let errorMessage {
                     Section { Text(errorMessage).foregroundStyle(.red) }
@@ -295,7 +296,10 @@ struct VibeCard: View {
         return line
     }
 
-    private var summary: String {
+    private var summary: String { VibeCard.summary(for: persona) }
+
+    /// A name for the style these settings add up to ("Dry wit", "Golden retriever").
+    static func summary(for persona: Persona) -> String {
         let flirt = persona.value("flirt"), humor = persona.value("humor"), bold = persona.value("boldness")
         let warm = persona.value("warmth"), dry = persona.value("humorStyle")
         switch true {

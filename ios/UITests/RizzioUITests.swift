@@ -101,11 +101,24 @@ final class RizzioUITests: XCTestCase {
     func assertNoConnectionErrors() {
         XCTAssertFalse(text(containing: "Network problem").exists, "Connection error shown")
         XCTAssertFalse(text(containing: "Unauthorized").exists, "Token rejected")
-        XCTAssertFalse(text(containing: "Open Rizzio → Setup").exists, "App thinks it isn't configured")
+        XCTAssertFalse(text(containing: "add your server URL").exists, "App thinks it isn't configured")
     }
 
-    /// Creates a saved suggestion for this user, like the Action Button would.
-    func seedGeneration() throws {
+    /// Opens a row on the You tab (Persona, Teach Rizzio, AI, Back Tap & server...).
+    func openYou(_ id: String) {
+        tab("You")
+        let row = element(id)
+        waitFor(row)
+        reveal(row).tap()
+    }
+
+    func goBack() {
+        app.navigationBars.buttons.firstMatch.tap()
+    }
+
+    /// Creates a saved suggestion for this user, like the Action Button would. Returns the server's answer.
+    @discardableResult
+    func seedGeneration() throws -> [String: Any] {
         var req = URLRequest(url: URL(string: Self.server + "/v1/replies")!)
         req.httpMethod = "POST"
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
@@ -114,12 +127,47 @@ final class RizzioUITests: XCTestCase {
         req.httpBody = #"{"mode":"auto","text":"Prompt: Typical Sunday"}"#.data(using: .utf8)
         let done = expectation(description: "seed")
         var status = 0
-        URLSession.shared.dataTask(with: req) { _, resp, _ in
+        var body: [String: Any] = [:]
+        URLSession.shared.dataTask(with: req) { data, resp, _ in
             status = (resp as? HTTPURLResponse)?.statusCode ?? 0
+            body = (data.flatMap { try? JSONSerialization.jsonObject(with: $0) } as? [String: Any]) ?? [:]
             done.fulfill()
         }.resume()
         wait(for: [done], timeout: 15)
         XCTAssertEqual(status, 200, "Couldn't seed a suggestion on the test server")
+        return body
+    }
+
+    /// The seeded suggestion as the app's latest set (as if from a Back Tap two minutes ago), with two sides
+    /// on their take and replies already written for one of them.
+    func batchJSON(_ generation: [String: Any]) -> String {
+        let id = generation["generationId"] as? String ?? ""
+        let replies = (generation["replies"] as? [[String: Any]] ?? []).map {
+            ["text": $0["text"] as? String ?? "", "angle": $0["angle"] as? String ?? ""]
+        }
+        let sideReplies = ["Naps are a lifestyle", "Sundays are for naps, obviously", "Pro nap, and proud"].map { ["text": $0, "angle": "agree"] }
+        let batch: [String: Any] = [
+            "generationId": id,
+            "context": generation["context"] as? String ?? "Prompt: Typical Sunday",
+            "replies": replies,
+            "mode": "auto",
+            "createdAt": Date().addingTimeInterval(-120).timeIntervalSinceReferenceDate,
+            "hasScreenshot": false,
+            "sourceText": "Prompt: Typical Sunday",
+            "sideTopic": "naps",
+            "sideOptions": [["label": "Defend naps", "how": "agree"], ["label": "Tease the naps", "how": "tease"]],
+            "bySide": ["Defend naps": ["generationId": id, "replies": sideReplies]],
+        ]
+        let data = try! JSONSerialization.data(withJSONObject: batch)
+        return String(data: data, encoding: .utf8)!
+    }
+
+    /// Relaunches the app with the seeded suggestion as its latest set of replies.
+    func launchWithBatch(_ generation: [String: Any], appearance: String = "light") {
+        app.terminate()
+        app.launchEnvironment["RIZZIO_UITEST_BATCH"] = batchJSON(generation)
+        app.launchEnvironment["RIZZIO_UITEST_APPEARANCE"] = appearance
+        app.launch()
     }
 
     /// Rates a (fake) profile on the test server, so the Profile tab has a review to show.
@@ -143,19 +191,36 @@ final class RizzioUITests: XCTestCase {
     // MARK: Tests
 
     func test1_SetupSavesServer() {
-        tab("Setup")
+        openYou("you.setup")
+        waitFor(element("setup.headline"))
+        waitFor(text(containing: "Everything's working"))
+        assertNoConnectionErrors()
+        snap("01-setup")
+
+        // Picking who writes the replies.
+        let plus = reveal(element("engine.premiumPlus"))
+        plus.tap()
+        expectation(for: NSPredicate(format: "isSelected == true"), evaluatedWith: plus)
+        waitForExpectations(timeout: 5)
+        reveal(element("engine.premium")).tap()
+
+        reveal(element("setup.server")).tap()
+        waitFor(element("serverURL"))
         XCTAssertEqual(element("serverURL").value as? String, Self.server)
         reveal(app.buttons["Save"]).tap()
         waitFor(app.buttons["Saved ✓"], 5)
-        snap("01-setup")
+        goBack()
+
         // Setup guide sections are all there.
+        reveal(element("setup.guide")).tap()
         reveal(text(containing: "Turn on the keyboard"))
         reveal(text(containing: "Make the Shortcut"))
         reveal(text(containing: "Put it on a button"))
+        snap("01-setup-guide")
     }
 
     func test2_PersonaPresetsTogglesAndSave() {
-        tab("Persona")
+        openYou("you.persona")
         waitFor(text(containing: "YOUR STYLE"))
         assertNoConnectionErrors()
         snap("02-persona")
@@ -221,7 +286,7 @@ final class RizzioUITests: XCTestCase {
     /// Test drive writes replies from a sample and from your own text.
     /// (That unsaved slider changes reach Test drive is covered by the live server QA.)
     func test3_TestDriveSampleAndCustom() {
-        tab("Persona")
+        openYou("you.persona")
         waitFor(text(containing: "YOUR STYLE"))
         reveal(app.buttons["Test drive these settings"]).tap()
         app.buttons.matching(identifier: "Write replies").firstMatch.tap()
@@ -243,7 +308,7 @@ final class RizzioUITests: XCTestCase {
     }
 
     func test4_AutoTuneLearnsFromPastedTextsAndApplies() {
-        tab("Persona")
+        openYou("you.persona")
         waitFor(text(containing: "YOUR STYLE"))
         reveal(app.buttons["Match how I actually text"]).tap()
 
@@ -269,7 +334,7 @@ final class RizzioUITests: XCTestCase {
     }
 
     func test5_TrainSaveRelearnAndForget() {
-        tab("Train")
+        openYou("you.train")
         waitFor(text(containing: "Style match"))
         assertNoConnectionErrors()
 
@@ -294,34 +359,49 @@ final class RizzioUITests: XCTestCase {
         reveal(app.buttons["Forget everything learned"]).tap()
         app.buttons["Forget"].firstMatch.tap()
         waitFor(anyText(containing: "Rizzio forgot what it learned"))
+
+        // Back on You, the checklist knows About you is done.
+        goBack()
+        waitFor(element("you.about"))
+        expectation(for: NSPredicate(format: "value == 'Done'"), evaluatedWith: element("you.about"))
+        waitForExpectations(timeout: 15)
     }
 
-    func test6_HistoryMarkAMatch() throws {
+    func test6_ChatsMarkAMatch() throws {
         try seedGeneration()
-        tab("History")
-        let row = text(containing: "Prompt: Typical Sunday")
+        tab("Chats")
+        let row = text(containing: "Typical Sunday")
         waitFor(row)
+        waitFor(element("status.notsent"))
         row.tap()
 
         reveal(text(containing: "Fake reply 2")).tap()
         reveal(element("sentText"))
-        reveal(app.buttons["💘 Match"]).tap()
+        reveal(element("outcome.match")).tap()
         reveal(app.buttons["Save"]).tap()
         waitFor(app.buttons["Saved ✓"], 10)
-        snap("07-history-detail")
+        snap("07-chat-detail")
 
-        // Back in the list, it shows the match.
-        app.navigationBars.buttons.firstMatch.tap()
-        waitFor(anyText(containing: "💘"))
-        snap("08-history")
+        // Back in the list, it shows the match, and the filters find it.
+        goBack()
+        waitFor(element("status.match"))
+        snap("08-chats")
+        element("filter.matched").tap()
+        waitFor(text(containing: "Typical Sunday"), 5)
+        element("filter.waiting").tap()
+        waitFor(text(containing: "Nothing waiting"), 5)
+        element("filter.all").tap()
     }
 
     func test7_AllTabsLoadWithoutErrors() {
-        for name in ["Persona", "Train", "Profile", "History", "Setup"] {
+        for name in ["Home", "Chats", "Profile", "You"] {
             tab(name)
             sleep(2)
             assertNoConnectionErrors()
         }
+        openYou("you.setup")
+        sleep(2)
+        assertNoConnectionErrors()
     }
 
     func test9_ProfileReviewShowsAndCopies() throws {
@@ -344,37 +424,108 @@ final class RizzioUITests: XCTestCase {
         reveal(element("profileAnswers"))
     }
 
+    /// Home shows the last Back Tap; the Replies screen switches sides, copies a pick, and Home asks how it went.
+    func test10_HomeRepliesAndOutcome() throws {
+        let generation = try seedGeneration()
+        launchWithBatch(generation)
+        tab("Home")
+        waitFor(element("home.lastCard"))
+        waitFor(anyText(containing: "Typical Sunday"))
+        assertNoConnectionErrors()
+        snap("10-home")
+
+        waitFor(element("home.pick"))
+        element("home.pick").tap()
+        waitFor(text(containing: "Fake reply 1"))
+        snap("10-replies")
+
+        // Replies for each side were written with the first set, so switching is instant.
+        app.buttons["Defend naps"].tap()
+        waitFor(text(containing: "Naps are a lifestyle"), 5)
+        app.buttons["Rizzio decides"].tap()
+        waitFor(text(containing: "Fake reply 2"), 5)
+
+        // Different angle writes a new set for the same message.
+        element("replies.redo").tap()
+        sleep(2)
+        waitFor(text(containing: "Fake reply 2"), 15)
+
+        text(containing: "Fake reply 2").tap()
+        waitFor(element("toast"), 5)
+        snap("10-replies-copied")
+        element("replies.close").tap()
+
+        // Home now shows what you sent and asks how it went.
+        let matched = element("home.outcome.match")
+        waitFor(matched, 15)
+        matched.tap()
+        expectation(for: NSPredicate(format: "isSelected == true"), evaluatedWith: matched)
+        waitForExpectations(timeout: 15)
+        snap("10-home-marked")
+    }
+
+    /// First run: connect, who you're texting as, Back Tap.
+    func test11_Onboarding() {
+        app.terminate()
+        app.launchEnvironment["RIZZIO_UITEST_ONBOARDING"] = "1"
+        app.launch()
+        waitFor(text(containing: "Replies that sound like you"))
+        snap("11-onboarding-1")
+        element("onboarding.next").tap()
+
+        waitFor(text(containing: "Who are you texting as?"))
+        element("onboarding.man").tap()
+        element("onboarding.women").tap()
+        snap("11-onboarding-2")
+        element("onboarding.next").tap()
+
+        waitFor(text(containing: "Put Rizzio on Back Tap"))
+        snap("11-onboarding-3")
+        element("onboarding.next").tap()
+
+        waitFor(app.tabBars.buttons["Home"])
+        tab("You")
+        waitFor(anyText(containing: "Man · messaging women"))
+    }
+
     /// Screenshots of every main screen in light and dark mode, for design review.
     func test8_LightAndDarkScreens() throws {
-        try seedGeneration()
+        let generation = try seedGeneration()
         for mode in ["light", "dark"] {
-            app.terminate()
-            app.launchEnvironment["RIZZIO_UITEST_APPEARANCE"] = mode
-            app.launch()
+            launchWithBatch(generation, appearance: mode)
 
-            tab("Persona")
-            waitFor(text(containing: "YOUR STYLE"))
-            snap("\(mode)-1-persona")
-            reveal(app.sliders.firstMatch)
-            snap("\(mode)-2-persona-sliders")
-
-            reveal(app.buttons["Test drive these settings"]).tap()
-            app.buttons.matching(identifier: "Write replies").firstMatch.tap()
+            tab("Home")
+            waitFor(element("home.lastCard"))
+            snap("\(mode)-1-home")
+            element("home.allReplies").tap()
             waitFor(text(containing: "Fake reply 1"))
-            snap("\(mode)-3-test-drive")
-            app.navigationBars.buttons.firstMatch.tap()
+            snap("\(mode)-2-replies")
+            element("replies.close").tap()
 
-            tab("Train")
+            tab("Chats")
+            waitFor(text(containing: "Typical Sunday"))
+            snap("\(mode)-3-chats")
+
+            tab("You")
+            waitFor(element("you.setup"))
+            sleep(1)
+            snap("\(mode)-4-you")
+
+            reveal(element("you.setup")).tap()
+            waitFor(element("setup.headline"))
+            sleep(1)
+            snap("\(mode)-5-setup")
+            goBack()
+
+            reveal(element("you.persona")).tap()
+            waitFor(text(containing: "YOUR STYLE"))
+            snap("\(mode)-6-persona")
+            goBack()
+
+            reveal(element("you.train")).tap()
             waitFor(text(containing: "Style match"))
-            snap("\(mode)-4-train")
-
-            tab("History")
-            waitFor(text(containing: "Prompt: Typical Sunday"))
-            snap("\(mode)-5-history")
-
-            tab("Setup")
-            waitFor(element("serverURL"))
-            snap("\(mode)-6-setup")
+            snap("\(mode)-7-train")
+            goBack()
             assertNoConnectionErrors()
         }
     }

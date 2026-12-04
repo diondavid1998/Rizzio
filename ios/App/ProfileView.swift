@@ -29,7 +29,7 @@ struct ProfileView: View {
                     }
                     if engine == .free {
                         Section {
-                            Text("Rating your profile needs Premium or Plus. You can switch in Setup.")
+                            Text("Rating your profile needs Premium or Plus. You can switch in You → AI.")
                                 .foregroundStyle(.secondary)
                         }
                     }

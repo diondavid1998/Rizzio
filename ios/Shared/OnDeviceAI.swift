@@ -20,17 +20,17 @@ enum OnDeviceAI {
             case .available:
                 return nil
             case .unavailable(.deviceNotEligible):
-                return "This iPhone doesn't support Apple Intelligence. Switch to Premium in Setup."
+                return "This iPhone doesn't support Apple Intelligence. Switch to Premium in You → AI."
             case .unavailable(.appleIntelligenceNotEnabled):
-                return "Turn on Apple Intelligence (Settings → Apple Intelligence & Siri), or switch to Premium in Setup."
+                return "Turn on Apple Intelligence (Settings → Apple Intelligence & Siri), or switch to Premium in You → AI."
             case .unavailable(.modelNotReady):
                 return "Apple Intelligence is still downloading. Try again in a few minutes, or switch to Premium."
             case .unavailable:
-                return "Apple Intelligence isn't available right now. Switch to Premium in Setup."
+                return "Apple Intelligence isn't available right now. Switch to Premium in You → AI."
             }
         }
         #endif
-        return "Free mode needs iOS 26 or later with Apple Intelligence. Switch to Premium in Setup."
+        return "Free mode needs iOS 26 or later with Apple Intelligence. Switch to Premium in You → AI."
     }
 
     // MARK: Reading screenshots (works on any iOS version)

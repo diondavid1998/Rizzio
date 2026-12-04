@@ -16,8 +16,16 @@ struct RizzioApp: App {
             store.persona = .default
             store.latestBatch = nil
             store.engine = .premium
+            store.lastError = nil
+            store.lastErrorAt = nil
             UserDefaults.standard.set(env["RIZZIO_UITEST_APPEARANCE"] ?? "light", forKey: "appearance")
+            if env["RIZZIO_UITEST_ONBOARDING"] == "1" { UserDefaults.standard.set(false, forKey: "onboarded") }
+            // A set of replies as if from a Back Tap, so Home and the Replies screen have something to show.
+            if let json = env["RIZZIO_UITEST_BATCH"], let data = json.data(using: .utf8) {
+                store.latestBatch = try? JSONDecoder().decode(SuggestionBatch.self, from: data)
+            }
         }
+        Theme.applySerifTitles()
     }
 
     var body: some Scene {

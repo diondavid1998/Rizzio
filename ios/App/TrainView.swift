@@ -43,7 +43,8 @@ struct TrainView: View {
     }
 
     var body: some View {
-        NavigationStack {
+        // Pushed from You, inside its navigation stack.
+        Group {
             Form {
                 if let errorMessage {
                     Section { Text(errorMessage).foregroundStyle(.red) }
@@ -229,7 +230,7 @@ struct TrainView: View {
                 }
             }
             .themedList()
-            .navigationTitle("Train")
+            .navigationTitle("What Rizzio knows")
             .keyboardDoneButton()
             .safeAreaInset(edge: .bottom) {
                 StatusBanner(progress: progress, error: errorMessage, success: successMessage)
@@ -407,7 +408,7 @@ struct VoiceMatchCard: View {
         case ..<15: return "Rizzio barely knows you yet. Upload some chats."
         case ..<50: return "Getting there. A few more chats will sharpen it."
         case ..<85: return "Rizzio has a good read on how you talk."
-        default: return "Rizzio texts like you. Keep marking wins in History."
+        default: return "Rizzio texts like you. Keep marking wins in Chats."
         }
     }
 

@@ -78,6 +78,12 @@ final class SharedStore {
         set { defaults.set(newValue, forKey: "lastError") }
     }
 
+    /// When the last Back Tap error happened, to tell whether Back Tap has worked since.
+    var lastErrorAt: Date? {
+        get { defaults.object(forKey: "lastErrorAt") as? Date }
+        set { defaults.set(newValue, forKey: "lastErrorAt") }
+    }
+
     /// Set while a Back Tap runs and cleared when it ends; still set later means iOS stopped it mid-run.
     var backTapStarted: Date? {
         get { defaults.object(forKey: "backTapStarted") as? Date }
@@ -87,6 +93,12 @@ final class SharedStore {
     var lastBackTap: LastBackTap? {
         get { decode(LastBackTap.self, key: "lastBackTap") }
         set { encode(newValue, key: "lastBackTap") }
+    }
+
+    /// When the Rizzio keyboard last opened with Full Access on, so Setup can show it's working.
+    var keyboardLastSeen: Date? {
+        get { defaults.object(forKey: "keyboardLastSeen") as? Date }
+        set { defaults.set(newValue, forKey: "keyboardLastSeen") }
     }
 
     var pendingInsert: PendingInsert? {

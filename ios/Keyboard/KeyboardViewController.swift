@@ -41,6 +41,8 @@ final class KeyboardViewController: UIInputViewController {
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
         model.hasFullAccess = hasFullAccess
+        // Lets Setup in the app show the keyboard is on and working.
+        if hasFullAccess { SharedStore.shared.keyboardLastSeen = Date() }
         model.reload()
         model.checkForEdit(immediate: true) // you may have edited the reply with another keyboard
         // Picks up new replies from the Back Tap shortcut while the keyboard is open.
@@ -329,6 +331,7 @@ struct KeyboardRootView: View {
         }
         .padding(.horizontal, 6)
         .padding(.vertical, 6)
+        .background(Theme.paperDeep)
     }
 
     private var toolbar: some View {
@@ -336,13 +339,15 @@ struct KeyboardRootView: View {
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 6) {
                     ForEach(Tone.allCases) { tone in
+                        let selected = model.tone == tone
                         Button(tone.label) { model.tone = tone }
                             .font(.caption.weight(.semibold))
-                            .padding(.horizontal, 10)
+                            .padding(.horizontal, 11)
                             .padding(.vertical, 6)
-                            .background(model.tone == tone ? Theme.accent : Theme.card)
-                            .foregroundColor(model.tone == tone ? .white : .primary)
+                            .background(selected ? Theme.accent : Theme.card)
+                            .foregroundColor(selected ? .white : Theme.ink)
                             .clipShape(Capsule())
+                            .overlay(Capsule().stroke(selected ? Color.clear : Theme.hairline, lineWidth: 1))
                     }
                 }
             }
@@ -380,12 +385,23 @@ struct KeyboardRootView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 6) {
                     if let message = model.message {
-                        Text(message).font(.caption).foregroundColor(.orange)
+                        Text(message).font(.caption).foregroundColor(Theme.accent)
                     }
-                    Text(batch.context)
-                        .font(.caption2)
-                        .foregroundColor(.secondary)
-                        .lineLimit(2)
+                    // What Rizzio read: the prompt or message these replies answer.
+                    HStack(alignment: .top, spacing: 8) {
+                        Text("R")
+                            .font(.system(size: 13, weight: .semibold, design: .serif))
+                            .foregroundColor(.white)
+                            .frame(width: 20, height: 20)
+                            .background(Theme.accent)
+                            .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
+                            .accessibilityHidden(true)
+                        Text(KeyboardRootView.readLine(batch))
+                            .font(.caption)
+                            .foregroundColor(Theme.inkSoft)
+                            .lineLimit(2)
+                    }
+                    .padding(.horizontal, 4)
                     // Your requests so far, like a chat with Rizzio.
                     ForEach(Array(model.thread.enumerated()), id: \.offset) { _, ask in
                         Text(ask)
@@ -396,33 +412,44 @@ struct KeyboardRootView: View {
                             .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                     }
                     ForEach(Array(batch.replies.enumerated()), id: \.offset) { index, reply in
-                        HStack(alignment: .top, spacing: 4) {
-                        Button { model.use(reply, at: index) } label: {
-                            // Looks like a message you'd send, right-aligned like your own bubbles.
-                            VStack(alignment: .trailing, spacing: 3) {
-                                Text(model.shown(reply))
-                                    .font(.callout)
-                                    .foregroundColor(Theme.bubbleMineText)
-                                    .multilineTextAlignment(.leading)
-                                    .fixedSize(horizontal: false, vertical: true)
-                                    .padding(.horizontal, 12).padding(.vertical, 8)
-                                    .background(Theme.bubbleMine)
-                                    .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-                                Text("\(KeyboardRootView.words(in: model.shown(reply))) words · \(reply.angle)")
-                                    .font(.caption2)
-                                    .foregroundColor(Theme.muted)
-                                    .padding(.trailing, 6)
+                        // A card per reply: tap it (or Insert) to put it in the text box.
+                        HStack(alignment: .center, spacing: 6) {
+                            Button { model.use(reply, at: index) } label: {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(model.shown(reply))
+                                        .font(.callout)
+                                        .foregroundColor(Theme.ink)
+                                        .multilineTextAlignment(.leading)
+                                        .fixedSize(horizontal: false, vertical: true)
+                                    Text("\(KeyboardRootView.words(in: model.shown(reply))) words · \(reply.angle)")
+                                        .font(.caption2)
+                                        .foregroundColor(Theme.muted)
+                                }
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .contentShape(Rectangle())
                             }
-                            .frame(maxWidth: .infinity, alignment: .trailing)
+                            .buttonStyle(.plain)
+                            Button { model.reject(at: index) } label: {
+                                Image(systemName: model.rejected.contains(index) ? "hand.thumbsdown.fill" : "hand.thumbsdown")
+                                    .font(.caption)
+                                    .foregroundColor(Theme.muted)
+                                    .frame(width: 30, height: 40)
+                            }
+                            .accessibilityLabel("Not me")
+                            Button { model.use(reply, at: index) } label: {
+                                Text("Insert")
+                                    .font(.footnote.weight(.semibold))
+                                    .foregroundColor(Theme.bubbleMineText)
+                                    .padding(.horizontal, 12)
+                                    .frame(height: 40)
+                                    .background(Theme.bubbleMine)
+                                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                            }
+                            .accessibilityLabel("Insert reply \(index + 1)")
                         }
-                        Button { model.reject(at: index) } label: {
-                            Image(systemName: model.rejected.contains(index) ? "hand.thumbsdown.fill" : "hand.thumbsdown")
-                                .font(.caption)
-                                .foregroundColor(.secondary)
-                                .padding(8)
-                        }
-                        .accessibilityLabel("Not me")
-                        }
+                        .padding(.leading, 12).padding(.trailing, 6).padding(.vertical, 6)
+                        .background(Theme.card)
+                        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                         .opacity(model.rejected.contains(index) ? 0.4 : 1)
                     }
                 }
@@ -446,12 +473,13 @@ struct KeyboardRootView: View {
                     ForEach(options, id: \.self) { choice in
                         let selected = model.sideChoice == choice
                         Button(choice.label) { model.pickSide(choice) }
-                            .font(.caption2.weight(.semibold))
+                            .font(.caption.weight(.semibold))
                             .lineLimit(1)
-                            .padding(.horizontal, 9).padding(.vertical, 5)
+                            .padding(.horizontal, 10).padding(.vertical, 5)
                             .background(selected ? Theme.accent : Theme.card)
-                            .foregroundColor(selected ? .white : .primary)
+                            .foregroundColor(selected ? .white : Theme.ink)
                             .clipShape(Capsule())
+                            .overlay(Capsule().stroke(selected ? Color.clear : Theme.hairline, lineWidth: 1))
                     }
                 }
             }
@@ -462,12 +490,20 @@ struct KeyboardRootView: View {
     private func sideChip(_ value: String, _ label: String) -> some View {
         let selected = model.side == value
         return Button(label) { model.pickSide(value) }
-            .font(.caption2.weight(.semibold))
+            .font(.caption.weight(.semibold))
             .lineLimit(1)
-            .padding(.horizontal, 9).padding(.vertical, 5)
+            .padding(.horizontal, 10).padding(.vertical, 5)
             .background(selected ? Theme.accent : Theme.card)
-            .foregroundColor(selected ? .white : .primary)
+            .foregroundColor(selected ? .white : Theme.ink)
             .clipShape(Capsule())
+            .overlay(Capsule().stroke(selected ? Color.clear : Theme.hairline, lineWidth: 1))
+    }
+
+    /// "Two truths and a lie: I've climbed…" from "Replying to: Two truths and a lie: I've climbed…".
+    static func readLine(_ batch: SuggestionBatch) -> String {
+        let target = batch.target
+        if target.words.isEmpty { return batch.context }
+        return target.title == "Their message" || target.isChat ? "They said: \(target.words)" : "\(target.title): \(target.words)"
     }
 
     static func words(in text: String) -> Int {
@@ -502,7 +538,7 @@ struct KeyboardRootView: View {
                     .padding(.horizontal, 7).padding(.vertical, 5)
                     .frame(maxWidth: .infinity)
                     .background(selected ? Theme.accent : Theme.card)
-                    .foregroundColor(selected ? .white : .primary)
+                    .foregroundColor(selected ? .white : Theme.ink)
                     .clipShape(Capsule())
                 }
                 .accessibilityLabel("Length: \(option.label)")
@@ -529,8 +565,10 @@ struct KeyboardRootView: View {
                     Button(ask.label) { model.rewrite(instruction: ask.instruction, label: ask.label) }
                         .font(.caption.weight(.semibold))
                         .padding(.horizontal, 10).padding(.vertical, 6)
+                        .background(Theme.card)
+                        .clipShape(Capsule())
                         .overlay(Capsule().stroke(Theme.accent, lineWidth: 1))
-                        .foregroundColor(.primary)
+                        .foregroundColor(Theme.ink)
                 }
             }
         }
@@ -540,7 +578,7 @@ struct KeyboardRootView: View {
     private func notice(_ text: String) -> some View {
         Text(text)
             .font(.footnote)
-            .foregroundColor(.secondary)
+            .foregroundColor(Theme.inkSoft)
             .multilineTextAlignment(.center)
             .padding()
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -565,10 +603,10 @@ struct KeyboardRootView: View {
             }
             .frame(maxWidth: wide ? .infinity : nil, maxHeight: .infinity)
             .padding(.horizontal, 10)
-            .background(Color(.systemBackground))
-            .foregroundColor(.primary)
-            .clipShape(RoundedRectangle(cornerRadius: 6))
-            .shadow(color: .black.opacity(0.15), radius: 0, x: 0, y: 1)
+            .background(Theme.card)
+            .foregroundColor(Theme.ink)
+            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+            .shadow(color: .black.opacity(0.12), radius: 0, x: 0, y: 1)
         }
         .disabled(model.isLoading && title != "space" && systemImage != "delete.left" && systemImage != "globe" && systemImage != "return")
     }

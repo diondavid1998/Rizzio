@@ -273,3 +273,75 @@ struct ProfileReviewResponse: Decodable {
     let review: ProfileReview?
     let reviewedAt: String?
 }
+
+/// What a set of replies answers, split for display: "Replying to: Two truths and a lie: I've climbed…"
+/// becomes the prompt's title ("Two truths and a lie") and their own words.
+struct ReplyTarget {
+    let title: String
+    let words: String
+    let isChat: Bool
+
+    init(context: String, mode: String) {
+        var text = context.trimmingCharacters(in: .whitespacesAndNewlines)
+        for prefix in ["Replying to:", "Replying to"] where text.hasPrefix(prefix) {
+            text = String(text.dropFirst(prefix.count)).trimmingCharacters(in: .whitespaces)
+            break
+        }
+        let chat = mode == "chat" || mode == "draft"
+        if !chat, let range = text.range(of: ": "), text.distance(from: text.startIndex, to: range.lowerBound) <= 60 {
+            title = String(text[..<range.lowerBound])
+            words = String(text[range.upperBound...])
+        } else {
+            title = mode == "draft" ? "Your draft" : (chat ? "Chat" : "Their message")
+            words = text
+        }
+        isChat = chat
+    }
+}
+
+extension SuggestionBatch {
+    var target: ReplyTarget { ReplyTarget(context: context, mode: mode.rawValue) }
+}
+
+extension HistoryItem {
+    enum Status { case notSent, waiting, replied, match, noReply }
+
+    var status: Status {
+        switch outcome {
+        case "match": return .match
+        case "replied": return .replied
+        case "ignored": return .noReply
+        default: return pickedIndex == nil ? .notSent : .waiting
+        }
+    }
+
+    /// What you sent: your edited version if you changed it, else the reply you picked.
+    var sentText: String? {
+        if let edited = signals.last(where: { $0.kind == "edited" })?.text, !edited.isEmpty { return edited }
+        guard let i = pickedIndex, i < replies.count else { return nil }
+        return replies[i].text
+    }
+
+    var target: ReplyTarget { ReplyTarget(context: context, mode: mode) }
+
+    /// The server stores UTC times as "2026-12-04 01:23:45".
+    var date: Date? { HistoryItem.serverDate.date(from: createdAt) }
+
+    static let serverDate: DateFormatter = {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.timeZone = TimeZone(identifier: "UTC")
+        f.dateFormat = "yyyy-MM-dd HH:mm:ss"
+        return f
+    }()
+}
+
+extension Date {
+    /// "2 min ago", "yesterday".
+    var ago: String {
+        if Date().timeIntervalSince(self) < 60 { return "just now" }
+        let f = RelativeDateTimeFormatter()
+        f.unitsStyle = .short
+        return f.localizedString(for: self, relativeTo: Date())
+    }
+}

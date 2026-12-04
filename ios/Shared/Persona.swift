@@ -43,6 +43,18 @@ struct Persona: Codable, Equatable {
         return into.isEmpty ? "\(who)." : "\(who) messaging \(into)."
     }
 
+    /// "she" / "he" / "they" for the people you message, for labels like "Did she answer?".
+    var them: String { into == "women" ? "she" : into == "men" ? "he" : "they" }
+    var their: String { into == "women" ? "her" : into == "men" ? "his" : "their" }
+
+    /// "Man · messaging women", or nil when neither is set.
+    var whoChip: String? {
+        let meLabel = ["man": "Man", "woman": "Woman", "nonbinary person": "Non-binary"][me]
+        let intoLabel = into.isEmpty ? nil : "messaging \(into)"
+        let parts = [meLabel, intoLabel].compactMap { $0 }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    }
+
     func value(_ key: String) -> Double { sliders[key] ?? SliderSpec.byKey[key]?.defaultValue ?? 50 }
     func isOn(_ key: String) -> Bool { toggles[key] ?? false }
 }

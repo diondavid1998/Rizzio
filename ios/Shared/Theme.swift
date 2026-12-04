@@ -12,12 +12,31 @@ enum Theme {
     static let hairline = Color(light: 0xE4DDD2, dark: 0x34302C)
     static let bubbleMine = Color(light: 0x2B2622, dark: 0xF2EEE8)    // "your" message bubble
     static let bubbleMineText = Color(light: 0xFFFDF9, dark: 0x1E1B18)
+    /// Softer ink for secondary text that still needs to read well.
+    static let inkSoft = Color(light: 0x4A433D, dark: 0xC9C1B8)
+    /// Chips, progress tracks and the keyboard's background: a shade deeper than the paper.
+    static let paperDeep = Color(light: 0xEFE9E0, dark: 0x2A2724)
+    /// Lines between rows inside a card.
+    static let divider = Color(light: 0xEEE8DF, dark: 0x2C2926)
+    static let good = Color(light: 0x2F7A45, dark: 0x6CC48A)
+    static let goodSoft = Color(light: 0xDDEFE2, dark: 0x1E3325)
+    static let blue = Color(light: 0x1F4E79, dark: 0x8DB8E3)
+    static let blueSoft = Color(light: 0xDDE8F3, dark: 0x1B2A38)
+    static let accentSoft = Color(light: 0xF7E1DA, dark: 0x3A2420)
 
     static func serif(_ style: UIFont.TextStyle, weight: UIFont.Weight = .semibold) -> Font {
         let base = UIFont.preferredFont(forTextStyle: style)
         let descriptor = base.fontDescriptor.withDesign(.serif)?
             .addingAttributes([.traits: [UIFontDescriptor.TraitKey.weight: weight]]) ?? base.fontDescriptor
         return Font(UIFont(descriptor: descriptor, size: 0) as CTFont)
+    }
+
+    /// Serif large titles ("Chats", "You"), like the headings in the rest of the app. Only the font changes,
+    /// so the standard iOS bar behaviour (large titles collapsing as you scroll) stays.
+    static func applySerifTitles() {
+        let system = UIFont.systemFont(ofSize: 34, weight: .semibold)
+        let serif = system.fontDescriptor.withDesign(.serif).map { UIFont(descriptor: $0, size: 34) } ?? system
+        UINavigationBar.appearance().largeTitleTextAttributes = [.font: serif]
     }
 
     /// Serif navigation titles and the warm background everywhere, set once at launch.
@@ -73,5 +92,158 @@ struct Eyebrow: View {
             .font(.caption2.weight(.semibold))
             .tracking(1.2)
             .foregroundStyle(Theme.muted)
+    }
+}
+
+// MARK: - Building blocks shared by the screens
+
+extension View {
+    /// A warm white card with a hairline border, the main surface of every screen.
+    func card(padding: CGFloat = 16, radius: CGFloat = 20) -> some View {
+        self
+            .padding(padding)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Theme.card)
+            .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: radius, style: .continuous).stroke(Theme.hairline, lineWidth: 1))
+    }
+}
+
+/// Small grey caps label above a group ("TODAY", "WHO WRITES YOUR REPLIES").
+struct SectionLabel: View {
+    let text: String
+    init(_ text: String) { self.text = text }
+    var body: some View {
+        Text(text.uppercased())
+            .font(.caption.weight(.semibold))
+            .tracking(0.5)
+            .foregroundStyle(Theme.muted)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .accessibilityAddTraits(.isHeader)
+    }
+}
+
+/// A rounded chip: filled terracotta when selected, warm white with a border when not.
+struct ChipLabel: View {
+    let text: String
+    var selected = false
+    var dark = false // the "All" filter style: ink fill instead of terracotta
+    var height: CGFloat = 36
+
+    var body: some View {
+        Text(text)
+            .font(.subheadline.weight(.semibold))
+            .lineLimit(1)
+            .padding(.horizontal, 14)
+            .frame(minHeight: height)
+            .foregroundStyle(selected ? (dark ? Theme.card : Color.white) : Theme.ink)
+            .background(selected ? (dark ? Theme.ink : Theme.accent) : Theme.card)
+            .clipShape(Capsule())
+            .overlay(Capsule().stroke(selected ? Color.clear : Theme.hairline, lineWidth: 1))
+            .contentShape(Capsule())
+    }
+}
+
+/// A message bubble in "your" colours, right-aligned like the messages you send.
+struct MineBubble: View {
+    let text: String
+    var body: some View {
+        Text(text)
+            .font(.subheadline)
+            .foregroundStyle(Theme.bubbleMineText)
+            .multilineTextAlignment(.leading)
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.horizontal, 13).padding(.vertical, 9)
+            .background(Theme.bubbleMine)
+            .clipShape(UnevenBubble())
+    }
+}
+
+/// Rounded on every corner except the bottom right, like a sent message.
+struct UnevenBubble: Shape {
+    func path(in rect: CGRect) -> Path {
+        let r: CGFloat = 18, small: CGFloat = 4
+        var p = Path()
+        p.move(to: CGPoint(x: rect.minX + r, y: rect.minY))
+        p.addLine(to: CGPoint(x: rect.maxX - r, y: rect.minY))
+        p.addArc(center: CGPoint(x: rect.maxX - r, y: rect.minY + r), radius: r, startAngle: .degrees(-90), endAngle: .degrees(0), clockwise: false)
+        p.addLine(to: CGPoint(x: rect.maxX, y: rect.maxY - small))
+        p.addArc(center: CGPoint(x: rect.maxX - small, y: rect.maxY - small), radius: small, startAngle: .degrees(0), endAngle: .degrees(90), clockwise: false)
+        p.addLine(to: CGPoint(x: rect.minX + r, y: rect.maxY))
+        p.addArc(center: CGPoint(x: rect.minX + r, y: rect.maxY - r), radius: r, startAngle: .degrees(90), endAngle: .degrees(180), clockwise: false)
+        p.addLine(to: CGPoint(x: rect.minX, y: rect.minY + r))
+        p.addArc(center: CGPoint(x: rect.minX + r, y: rect.minY + r), radius: r, startAngle: .degrees(180), endAngle: .degrees(270), clockwise: false)
+        p.closeSubpath()
+        return p
+    }
+}
+
+/// A coloured dot for status rows (green working, terracotta ring when something needs doing).
+struct StatusDot: View {
+    let ok: Bool
+    var body: some View {
+        Group {
+            if ok {
+                Circle().fill(Theme.good)
+            } else {
+                Circle().strokeBorder(Theme.accent, lineWidth: 2)
+            }
+        }
+        .frame(width: 8, height: 8)
+        .accessibilityHidden(true)
+    }
+}
+
+/// A short confirmation that slides up from the bottom ("Copied. Paste it in Hinge.").
+struct Toast: View {
+    let text: String
+    var body: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "checkmark.circle.fill").foregroundStyle(Theme.good)
+            Text(text).font(.subheadline.weight(.medium))
+            Spacer(minLength: 0)
+        }
+        .foregroundStyle(Theme.background)
+        .padding(.horizontal, 16).padding(.vertical, 12)
+        .background(Theme.ink)
+        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .shadow(color: .black.opacity(0.15), radius: 10, y: 4)
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.updatesFrequently)
+    }
+}
+
+/// A row inside a card: title, optional value, chevron. Used for the settings-style lists.
+struct CardRow<Trailing: View>: View {
+    let title: String
+    var subtitle: String? = nil
+    @ViewBuilder var trailing: () -> Trailing
+
+    var body: some View {
+        HStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title).font(.body.weight(.medium)).foregroundStyle(Theme.ink)
+                if let subtitle {
+                    Text(subtitle).font(.caption).foregroundStyle(Theme.muted).lineLimit(2)
+                }
+            }
+            Spacer(minLength: 8)
+            trailing()
+            Image(systemName: "chevron.right")
+                .font(.footnote.weight(.semibold))
+                .foregroundStyle(Theme.muted)
+                .accessibilityHidden(true)
+        }
+        .padding(.horizontal, 16)
+        .frame(minHeight: 52)
+        .contentShape(Rectangle())
+    }
+}
+
+/// Hairline between rows inside a card.
+struct RowDivider: View {
+    var inset: CGFloat = 16
+    var body: some View {
+        Rectangle().fill(Theme.divider).frame(height: 1).padding(.leading, inset)
     }
 }

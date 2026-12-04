@@ -7,7 +7,7 @@ enum RizzError: LocalizedError {
 
     var errorDescription: String? {
         switch self {
-        case .notConfigured: return "Open Rizzio → Setup and add your server URL and token."
+        case .notConfigured: return "Open Rizzio → You → Back Tap & server and add your server URL and token."
         case .server(let msg): return msg
         case .network(let msg): return "Network problem: \(msg)"
         }

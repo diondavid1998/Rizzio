@@ -123,10 +123,10 @@ In Xcode:
 
 ### 3. On the iPhone
 
-1. Open **Rizzio → Setup**, paste your server URL and APP_TOKEN, and tap Save.
-2. Open the **You** tab: add a bit about yourself and a few messages that worked, then **Teach from chat screenshots** with 5–10 screenshots of your best conversations.
-3. Follow the rest of the **Setup** tab: add the keyboard and turn on Full Access, build the Shortcut (Take Screenshot → Copy to Clipboard → Get Rizzio Replies → Copy to Clipboard; Rizzio shows the replies, you tap one, and the last step copies it. iOS doesn't reliably let an app running in the background write the clipboard, so Shortcuts does the copying), and assign it to the Action Button (Settings → Action Button → Shortcut) or Back Tap (Settings → Accessibility → Touch → Back Tap).
-4. Test it on the **Try it** tab with a saved screenshot first.
+1. Open **Rizzio**. The first screen asks for your server URL and APP_TOKEN, then who you're texting as. (Change them later in **You → Back Tap & server**.)
+2. On the **You** tab, work through **Teach Rizzio**: About you, your voice guide, and upload screenshots or exports of your best conversations.
+3. Follow **You → Back Tap & server → Setup guide**: add the keyboard and turn on Full Access, build the Shortcut (Take Screenshot → Copy to Clipboard → Get Rizzio Replies → Copy to Clipboard; Rizzio shows the replies, you tap one, and the last step copies it. iOS doesn't reliably let an app running in the background write the clipboard, so Shortcuts does the copying), and assign it to the Action Button (Settings → Action Button → Shortcut) or Back Tap (Settings → Accessibility → Touch → Back Tap). The same screen shows whether the server, Back Tap and keyboard are working.
+4. Try it from **Home** with "Reply to a screenshot" first. After a Back Tap, Home shows what you sent and asks how it went; **Chats** has every set, with matches and replies.
 
 ## Cost
 
