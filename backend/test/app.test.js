@@ -258,7 +258,9 @@ describe("learning loop", () => {
     await call("POST", "/v1/replies", { mode: "chat", text: "next" });
     const memory = ai.calls.replies.at(-1).memory;
     assert.match(memory, /\[WORKED \(may be Rizzio.s wording; style only\)\] my own version lol/);
-    assert.doesNotMatch(memory, /reply 2/); // AI-written pick: used for learning, not quoted as their voice
+    // AI-written pick: shown as what they chose to send, never quoted as their own voice.
+    assert.doesNotMatch(memory.slice(0, memory.indexOf("chose to send")), /reply 2/);
+    assert.match(memory.slice(memory.indexOf("chose to send")), /\] reply 2/);
   });
 
   test("re-learns the voice profile after enough feedback", async () => {
@@ -508,8 +510,9 @@ describe("review fixes", () => {
     await call("POST", "/v1/feedback", { generationId: g, replyIndex: 2, kind: "edited", text: "nah ur wild for that" });
     await call("POST", "/v1/replies", { mode: "chat", text: "next" });
     const memory = ai.calls.replies.at(-1).memory;
-    assert.doesNotMatch(memory, /reply 1/);
-    assert.match(memory, /nah ur wild for that/);
+    const voice = memory.slice(0, memory.indexOf("chose to send"));
+    assert.doesNotMatch(voice, /reply 1/, "shown only as a reply they chose to send");
+    assert.match(voice, /nah ur wild for that/);
   });
 
   test("rate limits AI calls per user", async () => {
@@ -702,6 +705,22 @@ describe("persona", () => {
     ai.replyTexts = ["ok but where do you hike", "c", "d", "e", "f"];
     await call("POST", "/v1/replies", { mode: "prompt", text: "I love hiking" });
     assert.deepEqual(ai.calls.rewrite.at(-1).texts, ["ok but where do you hike"]);
+  });
+
+  test("the replies you send show the model what you go for, newest first, as its own wording", async () => {
+    ai.replyTexts = ["tacos after?", "you'd lose at mini golf", "which bakery though", "d", "e"];
+    const first = await call("POST", "/v1/replies", { mode: "prompt", text: "Typical Sunday: farmers market" });
+    assert.doesNotMatch(ai.calls.replies.at(-1).memory, /chose to send/, "nothing sent yet");
+    await call("POST", "/v1/feedback", { generationId: first.body.generationId, replyIndex: 1, kind: "picked" });
+    const second = await call("POST", "/v1/replies", { mode: "prompt", text: "Typical Sunday: long run" });
+    await call("POST", "/v1/feedback", { generationId: second.body.generationId, replyIndex: 2, kind: "picked" });
+    await call("POST", "/v1/replies", { mode: "prompt", text: "Typical Sunday: brunch" });
+    const memory = ai.calls.replies.at(-1).memory;
+    assert.match(memory, /Replies the user chose to send \(Rizzio wrote these[\s\S]*never reuse/);
+    const section = memory.slice(memory.indexOf("chose to send"));
+    assert.ok(section.indexOf("which bakery though") < section.indexOf("you'd lose at mini golf"), "newest first");
+    // Still not passed off as the user's own words.
+    assert.doesNotMatch(memory.slice(0, memory.indexOf("chose to send")), /you'd lose at mini golf/);
   });
 
   test("a guy messaging women: the model is told so, and gushing reactions are rewritten", async () => {

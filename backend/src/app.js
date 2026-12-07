@@ -10,7 +10,7 @@ import { HINGE_CHAR_LIMIT } from "./playbook.js";
 import { choose, describeTaste, emptyTaste, learn, learnRedo } from "./rank.js";
 import { findOutcomes } from "./outcomes.js";
 import { MAX_PROFILE_SCREENSHOTS, normalizeReview, overLimit, renderReviewRequest } from "./profileReview.js";
-import { OPENERS, STOCK_PHRASES, renderChoices, openerUsage, overusedPhrases, phrasesIn, pivotOpener, renderOpenerUsage, renderAutoTuneEvidence, renderMemory, renderProfileEvidence, renderReplyRequest } from "./prompts.js";
+import { OPENERS, STOCK_PHRASES, renderChoices, openerUsage, overusedPhrases, phrasesIn, pivotOpener, renderOpenerUsage, renderAutoTuneEvidence, renderMemory, renderProfileEvidence, renderReplyRequest, renderSent } from "./prompts.js";
 
 const MODES = ["auto", "prompt", "chat", "draft"];
 const IMAGE_TYPES = ["image/jpeg", "image/png", "image/webp", "image/gif"];
@@ -21,6 +21,8 @@ export const REBUILD_EVERY = 6;
 
 /** Example sources written by Rizzio rather than the user: good for style, never for facts about the user. */
 const AI_WRITTEN = new Set(["picked", "won"]);
+/** Recent sent replies shown to the reply model as evidence of what the user goes for. */
+const SENT_SHOWN = 8;
 /** The saved line a reply was meant to be (most shared words), so it can be sent verbatim. */
 function closestLine(text, lines) {
   const words = (s) => new Set(String(s).toLowerCase().match(/[a-z0-9']+/g) ?? []);
@@ -260,7 +262,9 @@ export function createApp({ store, ai, appToken, log = console, hourlyLimit = HO
       // How the user really uses "wait", "ngl", "lowkey"... from all of their own messages.
       const ownAll = store.listExamples(req.userId).filter((e) => !AI_WRITTEN.has(e.source)).map((e) => e.text);
       const openers = openerUsage(ownAll);
-      const memory = [renderMemory(user, best), renderOpenerUsage(openers), renderPersona(persona), renderChoices(store.getChoices(req.userId))].filter(Boolean).join("\n\n");
+      // The replies they sent lately: what they go for, now that sending is the main thing they mark.
+      const sentLately = store.listExamples(req.userId, "picked").slice(-SENT_SHOWN).reverse();
+      const memory = [renderMemory(user, best), renderSent(sentLately), renderOpenerUsage(openers), renderPersona(persona), renderChoices(store.getChoices(req.userId))].filter(Boolean).join("\n\n");
       // Remember how the user chose to tackle this one: the side they picked, or their own typed take.
       const TAKE = "Reply the way the user wants to tackle it: ";
       const take = instruction?.startsWith(TAKE) ? instruction.slice(TAKE.length).replace(/\. All 5 messages follow this\.$/, "").trim() : null;

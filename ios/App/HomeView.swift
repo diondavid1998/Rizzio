@@ -1,13 +1,13 @@
 import PhotosUI
 import SwiftUI
 
-/// Home: your last Back Tap and how it went, quick ways to get replies without Back Tap, and what Rizzio learned.
+/// Home: your last Back Tap and what you sent, quick ways to get replies without Back Tap, and what Rizzio learned.
 struct HomeView: View {
     @EnvironmentObject private var router: AppRouter
     @Environment(\.scenePhase) private var scenePhase
 
     @State private var batch = SharedStore.shared.latestBatch
-    /// The latest set as the server has it, with what you picked and how it went.
+    /// The latest set as the server has it, with what you sent.
     @State private var item: HistoryItem?
     @State private var me: MeResponse?
     @State private var reviewScore: Int?
@@ -17,7 +17,6 @@ struct HomeView: View {
     @State private var replies: RepliesSheet?
     @State private var photo: PhotosPickerItem?
     @State private var isWriting = false
-    @State private var isMarking = false
     @State private var errorMessage: String?
 
     var body: some View {
@@ -135,16 +134,15 @@ struct HomeView: View {
             }
             .frame(maxWidth: .infinity, alignment: .trailing)
 
-            if let item, sameSet, picked != nil {
-                VStack(alignment: .leading, spacing: 8) {
-                    Text("Did \(persona.them) answer?").font(.footnote.weight(.semibold)).foregroundStyle(Theme.ink)
-                    HStack(spacing: 8) {
-                        outcomeButton("Matched", icon: "heart", kind: .match, item: item)
-                        outcomeButton("Replied", icon: "bubble.left", kind: .replied, item: item)
-                        outcomeButton("No reply", icon: "moon.zzz", kind: .ignored, item: item)
-                    }
-                    .disabled(isMarking)
+            if picked != nil {
+                HStack(spacing: 6) {
+                    Image(systemName: "checkmark.circle.fill").foregroundStyle(Theme.good)
+                    Text("Sent. Rizzio learns from the replies you send.")
+                        .foregroundStyle(Theme.inkSoft)
                 }
+                .font(.footnote.weight(.semibold))
+                .accessibilityElement(children: .combine)
+                .accessibilityIdentifier("home.sent")
             } else {
                 Button { replies = RepliesSheet(batch: batch) } label: {
                     Text("Pick the one you sent")
@@ -162,25 +160,6 @@ struct HomeView: View {
         .card()
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("home.lastCard")
-    }
-
-    private func outcomeButton(_ title: String, icon: String, kind: FeedbackKind, item: HistoryItem) -> some View {
-        let on = item.outcome == kind.rawValue
-        return Button { Task { await mark(kind, item: item) } } label: {
-            HStack(spacing: 5) {
-                Image(systemName: on ? "\(icon).fill" : icon).font(.footnote)
-                Text(title).lineLimit(1).minimumScaleFactor(0.85)
-            }
-            .font(.subheadline.weight(.semibold))
-            .frame(maxWidth: .infinity, minHeight: 44)
-            .foregroundStyle(on ? Color.white : Theme.ink)
-            .background(on ? Theme.accent : Theme.background)
-            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(on ? Color.clear : Theme.hairline, lineWidth: 1))
-        }
-        .buttonStyle(.plain)
-        .accessibilityIdentifier("home.outcome.\(kind.rawValue)")
-        .accessibilityAddTraits(on ? .isSelected : [])
     }
 
     private var emptyCard: some View {
@@ -265,9 +244,9 @@ struct HomeView: View {
             return line
         }
         if let examples = me?.stats.examples, examples > 0 {
-            return "Learned from \(examples) of your messages. Pick replies and mark how chats went so it learns what works."
+            return "Learned from \(examples) of your messages. Every reply you send teaches it what you go for."
         }
-        return "Pick replies and mark how chats went. Rizzio learns what works for you and ranks it first."
+        return "Every reply you send teaches Rizzio what you go for, and it ranks those first."
     }
 
     // MARK: Actions
@@ -285,18 +264,6 @@ struct HomeView: View {
         if let id = batch?.generationId { item = items?.first { $0.id == id } } else { item = nil }
         if let me { self.me = me }
         reviewScore = rated?.review?.score
-    }
-
-    @MainActor private func mark(_ kind: FeedbackKind, item: HistoryItem) async {
-        isMarking = true
-        defer { isMarking = false }
-        do {
-            try await OutcomeMarker.mark(kind, on: item)
-            errorMessage = nil
-            await load()
-        } catch {
-            errorMessage = error.localizedDescription
-        }
     }
 
     @MainActor private func pasteMessage() async {
@@ -408,14 +375,6 @@ struct WritingOverlay: View {
             .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
         }
         .accessibilityElement(children: .combine)
-    }
-}
-
-/// Marks how a chat went (match, replied, no reply) on the reply you sent.
-enum OutcomeMarker {
-    static func mark(_ kind: FeedbackKind, on item: HistoryItem) async throws {
-        guard let index = item.pickedIndex else { return }
-        try await RizzAPI.feedback(kind, generationId: item.id, replyIndex: index, text: item.sentText)
     }
 }
 

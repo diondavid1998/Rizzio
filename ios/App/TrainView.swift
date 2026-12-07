@@ -172,7 +172,7 @@ struct TrainView: View {
                         }
                         .disabled(isBusy)
                     } else {
-                        Text("Nothing yet. Pick, edit or tap \"Not me\" on replies, and mark the ones that got a match.").foregroundStyle(.secondary)
+                        Text("Nothing yet. Pick the replies you send, edit them, or tap \"Not me\" on ones you'd never send.").foregroundStyle(.secondary)
                     }
                 } header: {
                     Text("What you go for")
@@ -408,7 +408,7 @@ struct VoiceMatchCard: View {
         case ..<15: return "Rizzio barely knows you yet. Upload some chats."
         case ..<50: return "Getting there. A few more chats will sharpen it."
         case ..<85: return "Rizzio has a good read on how you talk."
-        default: return "Rizzio texts like you. Keep marking wins in Chats."
+        default: return "Rizzio texts like you. Keep marking the replies you send."
         }
     }
 

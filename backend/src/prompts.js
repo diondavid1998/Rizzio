@@ -190,6 +190,21 @@ export function renderMemory(user, examples) {
   return parts.join("\n\n");
 }
 
+/**
+ * Replies the user recently chose to send (Rizzio wrote them, the user picked them): evidence of what they go for
+ * (angle, length, humor, how bold). Labelled as Rizzio's wording, so the model learns the taste without
+ * copying its own phrases back.
+ */
+export function renderSent(sent) {
+  if (!sent?.length) return "";
+  const to = (e) => (e.context ? `[to: ${String(e.context).replace(/^replying to:\s*/i, "").slice(0, 80)}] ` : "");
+  return (
+    "## Replies the user chose to send (Rizzio wrote these; they show what the user goes for, not how they word things)\n" +
+    "Lean toward the kinds of replies they keep sending (angle, length, humor, how bold), but never reuse their words or phrases.\n" +
+    sent.map((e) => `- ${to(e)}${e.text}`).join("\n")
+  );
+}
+
 /** How the user usually chooses to come at replies (their side picks and typed takes), for the reply model. */
 export function renderChoices(choices) {
   const sides = Object.entries(choices?.sides ?? {}).sort((a, b) => b[1] - a[1]).slice(0, 6);

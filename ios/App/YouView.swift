@@ -12,8 +12,11 @@ struct YouView: View {
 
     /// Messages that make the voice match solid.
     private static let plentyOfMessages = 200
+    /// Sent replies that give the ranking a good start on what you go for.
+    private static let enoughSent = 5
 
-    private var waiting: Int { history.filter { $0.status == .waiting }.count }
+    private var sent: Int { history.filter { $0.status == .sent }.count }
+    private var notSent: Int { history.filter { $0.status == .notSent }.count }
     private var examples: Int { me?.stats.examples ?? 0 }
 
     private struct Step {
@@ -26,13 +29,12 @@ struct YouView: View {
     private var steps: [Step] {
         let about = me?.aboutMe.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let guide = me?.voiceGuide?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        let marked = history.contains { $0.outcome != nil }
         return [
             Step(id: "about", title: "About you", subtitle: about.isEmpty ? "Your job, city, what you're into" : about, done: !about.isEmpty),
             Step(id: "voiceGuide", title: "Voice guide", subtitle: guide.isEmpty ? "Your own rules for how you text" : "On · every Premium and Plus reply follows it", done: !guide.isEmpty),
-            Step(id: "mark", title: waiting > 0 ? "Mark how \(waiting) chat\(waiting == 1 ? "" : "s") went" : "Mark how chats went",
-                 subtitle: waiting > 0 ? "Matches teach Rizzio the most" : (marked ? "All caught up" : "After you send a reply, mark if it worked"),
-                 done: waiting == 0 && marked),
+            Step(id: "mark", title: sent >= Self.enoughSent ? "Replies you sent" : "Mark replies you send",
+                 subtitle: "\(min(sent, Self.enoughSent)) of \(Self.enoughSent) sent · Rizzio learns from what you send",
+                 done: sent >= Self.enoughSent),
             Step(id: "upload", title: examples >= Self.plentyOfMessages ? "Your chats" : "Upload more of your chats",
                  subtitle: "\(examples) message\(examples == 1 ? "" : "s") so far, \(Self.plentyOfMessages) is plenty",
                  done: examples >= Self.plentyOfMessages),
@@ -159,7 +161,7 @@ struct YouView: View {
 
         switch step.id {
         case "mark":
-            Button { router.openChats(waiting > 0 ? .waiting : .all) } label: { row }
+            Button { router.openChats(notSent > 0 ? .notSent : .all) } label: { row }
                 .buttonStyle(.plain)
                 .accessibilityValue(state)
                 .accessibilityIdentifier("you.mark")

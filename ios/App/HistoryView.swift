@@ -1,27 +1,24 @@
 import SwiftUI
 
 enum ChatsFilter: String, CaseIterable {
-    case all, waiting, replied, matched
+    case all, sent, notSent
 }
 
-/// Chats: every set of replies, what you sent and how it went. Marking how it went is how Rizzio learns what works.
+/// Chats: every set of replies and which one you sent. Rizzio learns from the replies you send.
 struct ChatsView: View {
     @EnvironmentObject private var router: AppRouter
     @State private var items: [HistoryItem] = []
     @State private var errorMessage: String?
     @State private var loaded = false
 
-    private var sent: Int { items.filter { $0.pickedIndex != nil }.count }
-    private var gotReply: Int { items.filter { $0.status == .replied || $0.status == .match }.count }
-    private var matches: Int { items.filter { $0.status == .match }.count }
-    private var waiting: Int { items.filter { $0.status == .waiting }.count }
+    private var sent: Int { items.filter { $0.status == .sent }.count }
+    private var notSent: Int { items.filter { $0.status == .notSent }.count }
 
     private var filtered: [HistoryItem] {
         switch router.chatsFilter {
         case .all: return items
-        case .waiting: return items.filter { $0.status == .waiting }
-        case .replied: return items.filter { $0.status == .replied }
-        case .matched: return items.filter { $0.status == .match }
+        case .sent: return items.filter { $0.status == .sent }
+        case .notSent: return items.filter { $0.status == .notSent }
         }
     }
 
@@ -83,16 +80,6 @@ struct ChatsView: View {
                                 ChatRow(item: item)
                             }
                             .listRowBackground(Theme.card)
-                            .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-                                if item.pickedIndex != nil {
-                                    Button { Task { await mark(.ignored, item) } } label: { Label("No reply", systemImage: "moon.zzz") }
-                                        .tint(.gray)
-                                    Button { Task { await mark(.replied, item) } } label: { Label("Replied", systemImage: "bubble.left") }
-                                        .tint(Theme.blue)
-                                    Button { Task { await mark(.match, item) } } label: { Label("Match", systemImage: "heart") }
-                                        .tint(Theme.accent)
-                                }
-                            }
                         }
                     } header: {
                         Text(section.title)
@@ -100,7 +87,7 @@ struct ChatsView: View {
                 }
                 if !items.isEmpty {
                     Section {
-                        Text("Swipe a row left to mark how it went. Every mark teaches the ranking.")
+                        Text("Tap one you sent to mark which reply it was. Rizzio learns from what you send.")
                             .font(.caption)
                             .foregroundStyle(Theme.muted)
                             .frame(maxWidth: .infinity)
@@ -119,20 +106,17 @@ struct ChatsView: View {
 
     private var emptyText: String {
         switch router.chatsFilter {
-        case .all: return "Your replies show up here after a Back Tap. Mark which ones got a match so Rizzio learns what works."
-        case .waiting: return "Nothing waiting. Every reply you sent is marked."
-        case .replied: return "No replies marked yet."
-        case .matched: return "No matches marked yet."
+        case .all: return "Your replies show up here after a Back Tap. Mark the one you send so Rizzio learns what you go for."
+        case .sent: return "Nothing sent yet. Tap a set and pick the reply you sent."
+        case .notSent: return "Every set is marked as sent."
         }
     }
 
     private var statsCard: some View {
         HStack(spacing: 0) {
-            stat(sent, "sent", Theme.ink)
+            stat(sent, "sent", Theme.good)
             Rectangle().fill(Theme.hairline).frame(width: 1, height: 40)
-            stat(gotReply, "got a reply", Theme.blue)
-            Rectangle().fill(Theme.hairline).frame(width: 1, height: 40)
-            stat(matches, "matches", Theme.accent)
+            stat(notSent, "not sent", Theme.muted)
         }
         .padding(.vertical, 12)
         .frame(maxWidth: .infinity)
@@ -154,9 +138,8 @@ struct ChatsView: View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 6) {
                 chip(.all, "All")
-                chip(.waiting, waiting > 0 ? "Waiting · \(waiting)" : "Waiting")
-                chip(.replied, "Replied")
-                chip(.matched, "Matched")
+                chip(.sent, "Sent")
+                chip(.notSent, notSent > 0 ? "Not sent · \(notSent)" : "Not sent")
             }
         }
     }
@@ -180,18 +163,9 @@ struct ChatsView: View {
         }
         loaded = true
     }
-
-    @MainActor private func mark(_ kind: FeedbackKind, _ item: HistoryItem) async {
-        do {
-            try await OutcomeMarker.mark(kind, on: item)
-            await load()
-        } catch {
-            errorMessage = error.localizedDescription
-        }
-    }
 }
 
-/// One set of replies in Chats: what it answered, what you sent, how it went.
+/// One set of replies in Chats: what it answered and what you sent.
 struct ChatRow: View {
     let item: HistoryItem
 
@@ -216,16 +190,13 @@ struct ChatRow: View {
     }
 }
 
-/// Waiting, Replied, Match, No reply or Not sent.
+/// Sent or Not sent.
 struct StatusChip: View {
     let status: HistoryItem.Status
 
     private var style: (label: String, icon: String?, fg: Color, bg: Color, outline: Bool) {
         switch status {
-        case .match: return ("Match", "heart.fill", Theme.accent, Theme.accentSoft, false)
-        case .replied: return ("Replied", nil, Theme.blue, Theme.blueSoft, false)
-        case .waiting: return ("Waiting", nil, Theme.inkSoft, Theme.paperDeep, false)
-        case .noReply: return ("No reply", nil, Theme.muted, .clear, true)
+        case .sent: return ("Sent", "checkmark", Theme.good, Theme.goodSoft, false)
         case .notSent: return ("Not sent", nil, Theme.muted, .clear, true)
         }
     }
@@ -248,14 +219,13 @@ struct StatusChip: View {
     }
 }
 
-/// One set of replies: which you sent, your edit, and how it went.
+/// One set of replies: which one you sent, and your edit if you changed it.
 struct HistoryDetailView: View {
     let item: HistoryItem
     var onChange: () -> Void
 
     @State private var selected: Int?
     @State private var sentText = ""
-    @State private var outcome: String?
     @State private var saved = false
     @State private var isSaving = false
     @State private var errorMessage: String?
@@ -311,14 +281,6 @@ struct HistoryDetailView: View {
                     }
                     .card(padding: 14, radius: 16)
 
-                    SectionLabel("How did it go?")
-                    HStack(spacing: 8) {
-                        outcomeChip(nil, "Not yet")
-                        outcomeChip("match", "Matched")
-                        outcomeChip("replied", "Replied")
-                        outcomeChip("ignored", "No reply")
-                    }
-
                     Button { Task { await save() } } label: {
                         Text(saved ? "Saved ✓" : "Save")
                             .font(.body.weight(.semibold))
@@ -349,30 +311,8 @@ struct HistoryDetailView: View {
             if let i = item.pickedIndex, i < item.replies.count {
                 sentText = item.signals.last(where: { $0.kind == "edited" })?.text ?? item.replies[i].text
             }
-            outcome = item.outcome
             saved = false
         }
-    }
-
-    private func outcomeChip(_ value: String?, _ label: String) -> some View {
-        let on = outcome == value
-        return Button {
-            outcome = value
-            saved = false
-        } label: {
-            Text(label)
-                .font(.subheadline.weight(.semibold))
-                .lineLimit(1)
-                .minimumScaleFactor(0.8)
-                .frame(maxWidth: .infinity, minHeight: 44)
-                .foregroundStyle(on ? Color.white : Theme.ink)
-                .background(on ? Theme.accent : Theme.card)
-                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(on ? Color.clear : Theme.hairline, lineWidth: 1))
-        }
-        .buttonStyle(.plain)
-        .accessibilityIdentifier("outcome.\(value ?? "none")")
-        .accessibilityAddTraits(on ? .isSelected : [])
     }
 
     @MainActor private func save() async {
@@ -387,9 +327,6 @@ struct HistoryDetailView: View {
             }
             if !sent.isEmpty, sent != reply {
                 try await RizzAPI.feedback(.edited, generationId: item.id, replyIndex: index, text: sent)
-            }
-            if let outcome, outcome != item.outcome, let kind = FeedbackKind(rawValue: outcome) {
-                try await RizzAPI.feedback(kind, generationId: item.id, replyIndex: index, text: sent.isEmpty ? nil : sent)
             }
             saved = true
             errorMessage = nil

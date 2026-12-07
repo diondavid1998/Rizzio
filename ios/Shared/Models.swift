@@ -304,16 +304,10 @@ extension SuggestionBatch {
 }
 
 extension HistoryItem {
-    enum Status { case notSent, waiting, replied, match, noReply }
+    /// Sent: you picked one (in Back Tap, the keyboard, Replies or Chats). Rizzio learns from what you send.
+    enum Status { case notSent, sent }
 
-    var status: Status {
-        switch outcome {
-        case "match": return .match
-        case "replied": return .replied
-        case "ignored": return .noReply
-        default: return pickedIndex == nil ? .notSent : .waiting
-        }
-    }
+    var status: Status { pickedIndex == nil ? .notSent : .sent }
 
     /// What you sent: your edited version if you changed it, else the reply you picked.
     var sentText: String? {

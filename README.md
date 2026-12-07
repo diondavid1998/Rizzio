@@ -35,7 +35,7 @@ The everyday flow is the Action Button and the keyboard. The app is where you sh
 - **Persona**: 12 sliders (Flirty, Humor, Boldness, Warmth, Spice, Humor style, Teasing, Length, Emoji, Polish, Questions, Pace), presets (Smooth, Golden retriever, Dry wit, Hopeless romantic, Chaos, Chill), a **Scan photos** switch (off = only their written prompts and messages) and an **Emoji in replies** on/off switch (also a one-tap button on the keyboard; when off, emoji are removed from every reply), rules like "all lowercase" and "no pickup lines", a goal (match, keep it going, number, date, friends), a "never mention" list, and a **Test drive** to see sample replies before saving. **Match how I actually text** sets the sliders from how you really text.
 - **Train → About you**: a few facts Rizzio can use (job, city, hobbies). **Fill in from what Rizzio knows** drafts it from your own messages; edit it, then Save.
 - **Train**: upload chat screenshots from Photos, or import almost any file from Files (up to 100 MB): WhatsApp (.txt/.zip/msgstore.db), iMessage chat.db, Instagram/Messenger (JSON or HTML), Telegram result.json, Snapchat chat_history.json, SMS Backup & Restore XML, Android SMS databases, Hinge/Tinder "Download my data", PDF, Word (.docx), Excel (.xlsx), OpenOffice (.odt), RTF, Markdown, CSV/TSV, JSON/JSONL, email (.eml/.mbox), HTML, and zip/tar/tar.gz/gz archives of any of these (opened recursively; media inside is skipped). If a chat has several people, Rizzio asks "Which one is you?" and learns only your messages; text with no names on it is offered as "unlabeled lines" and only learned if you pick it. Files are parsed without AI (free). Not readable: encrypted backups (WhatsApp .crypt14), RAR/7z, and video/audio. The learned-message list is paged and searchable instead of shown all at once.
-- **History**: mark which replies got a match, so Rizzio learns what works.
+- **Chats**: every set of replies, marked Sent or Not sent. Tap a set to mark which reply you sent (and your edit); Rizzio learns from what you send.
 
 ## It learns you
 
@@ -47,7 +47,8 @@ Rizzio is meant to act like you, not like a generic pickup-line bot. It keeps a 
 | Tap a reply in the keyboard | Which style you prefer |
 | Change a reply before sending | Your exact wording (strongest signal of your style) |
 | 👎 a reply | What to avoid |
-| Mark 💘 Match / 💬 Replied in History | What actually works for you (weighted highest) |
+| Send a reply (Back Tap pick, keyboard, or marked in Chats) | What you go for: it ranks those kinds higher, and your recent sent replies guide new ones |
+| A later chat screenshot shows she answered a Rizzio line | What actually works for you (weighted highest, detected automatically) |
 
 **Write many, show the best.** On Premium and Plus, Rizzio writes 10 candidates, a judge scores each (misread prompt, generic, invented facts, not you, AI-sounding), and you see the best 5, with variety. A small **ranking model** learns from your picks, edits, 👎 and matches which kinds of replies you go for, and moves those up; its say grows to 60% as it learns (Train → What you go for, with a reset). **It learns what actually works:** when a later chat screenshot shows she answered a line Rizzio wrote (even if you tweaked it), that counts as a real result (a match for a profile comment, a reply in a chat) and outranks plain picks. **Instant answers:** the first request already writes candidates for every side option and the judge keeps the best for each, so the side you tap is ready right away with no extra AI cost. Your Back Tap picks count too: Rizzio shows the replies itself, copies the one you tap and notes it as your pick. The sides you pick and your "Type my own…" takes are remembered, so replies (and "Let Rizzio decide") lean the way you usually go. **Your best lines** (Train, or long-press any reply) are openers you know work; Rizzio offers one word for word when it fits.
 
@@ -126,7 +127,7 @@ In Xcode:
 1. Open **Rizzio**. The first screen asks for your server URL and APP_TOKEN, then who you're texting as. (Change them later in **You → Back Tap & server**.)
 2. On the **You** tab, work through **Teach Rizzio**: About you, your voice guide, and upload screenshots or exports of your best conversations.
 3. Follow **You → Back Tap & server → Setup guide**: add the keyboard and turn on Full Access, build the Shortcut (Take Screenshot → Copy to Clipboard → Get Rizzio Replies → Copy to Clipboard; Rizzio shows the replies, you tap one, and the last step copies it. iOS doesn't reliably let an app running in the background write the clipboard, so Shortcuts does the copying), and assign it to the Action Button (Settings → Action Button → Shortcut) or Back Tap (Settings → Accessibility → Touch → Back Tap). The same screen shows whether the server, Back Tap and keyboard are working.
-4. Try it from **Home** with "Reply to a screenshot" first. After a Back Tap, Home shows what you sent and asks how it went; **Chats** has every set, with matches and replies.
+4. Try it from **Home** with "Reply to a screenshot" first. After a Back Tap, Home shows what you sent; **Chats** has every set, marked Sent or Not sent.
 
 ## Cost
 

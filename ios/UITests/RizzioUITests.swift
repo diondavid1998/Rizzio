@@ -368,29 +368,33 @@ final class RizzioUITests: XCTestCase {
         waitForExpectations(timeout: 15)
     }
 
-    func test6_ChatsMarkAMatch() throws {
+    func test6_ChatsMarkWhatYouSent() throws {
         try seedGeneration()
         tab("Chats")
         let row = text(containing: "Typical Sunday")
         waitFor(row)
         waitFor(element("status.notsent"))
+        element("filter.sent").tap()
+        waitFor(text(containing: "Nothing sent yet"), 5)
+        element("filter.all").tap()
+        waitFor(row, 5)
         row.tap()
 
         reveal(text(containing: "Fake reply 2")).tap()
         reveal(element("sentText"))
-        reveal(element("outcome.match")).tap()
+        XCTAssertFalse(element("outcome.match").exists, "No match or reply marking: just which one you sent")
         reveal(app.buttons["Save"]).tap()
         waitFor(app.buttons["Saved ✓"], 10)
         snap("07-chat-detail")
 
-        // Back in the list, it shows the match, and the filters find it.
+        // Back in the list, it shows as sent, and the filters find it.
         goBack()
-        waitFor(element("status.match"))
+        waitFor(element("status.sent"))
         snap("08-chats")
-        element("filter.matched").tap()
+        element("filter.sent").tap()
         waitFor(text(containing: "Typical Sunday"), 5)
-        element("filter.waiting").tap()
-        waitFor(text(containing: "Nothing waiting"), 5)
+        element("filter.notSent").tap()
+        waitFor(text(containing: "Every set is marked as sent"), 5)
         element("filter.all").tap()
     }
 
@@ -425,8 +429,8 @@ final class RizzioUITests: XCTestCase {
         reveal(element("profileAnswers"))
     }
 
-    /// Home shows the last Back Tap; the Replies screen switches sides, copies a pick, and Home asks how it went.
-    func test10_HomeRepliesAndOutcome() throws {
+    /// Home shows the last Back Tap; the Replies screen switches sides, copies a pick, and Home shows it as sent.
+    func test10_HomeRepliesAndSent() throws {
         let generation = try seedGeneration()
         launchWithBatch(generation)
         tab("Home")
@@ -456,12 +460,10 @@ final class RizzioUITests: XCTestCase {
         snap("10-replies-copied")
         element("replies.close").tap()
 
-        // Home now shows what you sent and asks how it went.
-        let matched = element("home.outcome.match")
-        waitFor(matched, 15)
-        matched.tap()
-        expectation(for: NSPredicate(format: "isSelected == true"), evaluatedWith: matched)
-        waitForExpectations(timeout: 15)
+        // Home now shows what you sent, marked as sent (no match or reply buttons).
+        waitFor(element("home.sent"), 15)
+        waitFor(anyText(containing: "You sent this"), 5)
+        XCTAssertFalse(element("home.outcome.match").exists)
         snap("10-home-marked")
     }
 
