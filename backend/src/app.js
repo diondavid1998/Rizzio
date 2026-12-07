@@ -10,7 +10,7 @@ import { HINGE_CHAR_LIMIT } from "./playbook.js";
 import { choose, describeTaste, emptyTaste, learn, learnRedo } from "./rank.js";
 import { findOutcomes } from "./outcomes.js";
 import { MAX_PROFILE_SCREENSHOTS, normalizeReview, overLimit, renderReviewRequest } from "./profileReview.js";
-import { OPENERS, STOCK_PHRASES, renderChoices, openerUsage, overusedPhrases, phrasesIn, renderOpenerUsage, renderAutoTuneEvidence, renderMemory, renderProfileEvidence, renderReplyRequest } from "./prompts.js";
+import { OPENERS, STOCK_PHRASES, renderChoices, openerUsage, overusedPhrases, phrasesIn, pivotOpener, renderOpenerUsage, renderAutoTuneEvidence, renderMemory, renderProfileEvidence, renderReplyRequest } from "./prompts.js";
 
 const MODES = ["auto", "prompt", "chat", "draft"];
 const IMAGE_TYPES = ["image/jpeg", "image/png", "image/webp", "image/gif"];
@@ -293,6 +293,14 @@ export function createApp({ store, ai, appToken, log = console, hourlyLimit = HO
       // The user is asked how to reply after every screenshot: make sure there are options and a topic.
       normalizeRead(raw, { persona, hook, text, mode: b.mode });
       const ownText = [...own, ...shown].join("\n");
+      // A comment on a profile (a prompt or a photo), not a chat: Hinge's 150-character limit, no "ok but" out of nowhere.
+      const kind = String(raw.read?.kind ?? "");
+      const firstComment = b.mode === "prompt" || kind.startsWith("profile") || kind === "photo" || raw.read?.stage === "first_comment";
+      const theirTake = kind !== "photo" && Boolean(raw.read?.side_topic?.trim()) && raw.read.side_topic !== "how to reply";
+      const pivot = (r) => {
+        const p = firstComment && r.form !== "saved_line" ? pivotOpener(r.text, { take: theirTake }) : null;
+        return p ? [p] : [];
+      };
       const banned = [...STOCK_PHRASES, ...personaPhrases(persona), ...overused, ...openers.never].filter((p) => phrasesIn(ownText, [p]).length === 0);
       // Write many, show the best: a judge scores every candidate (misread, generic, invented facts, not the user),
       // stock phrases cost points, and the user's learned taste nudges the order. Weak ones are dropped.
@@ -309,7 +317,7 @@ export function createApp({ store, ai, appToken, log = console, hourlyLimit = HO
         }
       }
       const candidates = raw.replies;
-      const candidateFlags = candidates.map((r) => phrasesIn(r.text, banned));
+      const candidateFlags = candidates.map((r) => [...phrasesIn(r.text, banned), ...pivot(r)]);
       const taste = store.getTaste(req.userId);
       const wantJoke = Boolean(raw.read?.her_humor?.trim());
       raw.replies = choose(candidates, { scores, flags: candidateFlags, taste, wantJoke });
@@ -319,17 +327,16 @@ export function createApp({ store, ai, appToken, log = console, hourlyLimit = HO
       // Any instruction (a redo, "shorter", a typed take) shapes every candidate, so the per-side sets still fit it.
       if (scores && !side?.label && !stance) {
         for (const o of raw.read?.sides ?? []) {
-          const isProfile = b.mode === "prompt" || String(raw.read?.kind ?? "").startsWith("profile");
           const idx = candidates
             .map((_, i) => i)
-            .filter((i) => candidates[i].option === o.label && !candidateFlags[i].length && (!isProfile || candidates[i].text.length <= HINGE_CHAR_LIMIT));
+            .filter((i) => candidates[i].option === o.label && !candidateFlags[i].length && (!firstComment || candidates[i].text.length <= HINGE_CHAR_LIMIT));
           if (idx.length < 3) continue;
           const replies = enforcePersona(persona, choose(idx.map((i) => candidates[i]), { scores: idx.map((i) => scores[i]), taste, wantJoke }));
           bySide[o.label] = { generationId: preview ? null : store.saveGeneration(req.userId, { mode: b.mode, tone, context: raw.context, replies }, { hidden: true }), replies };
         }
       }
       // Safety net: a shown reply that still uses a stock or overused phrase the user never says is rewritten once.
-      const flagged = raw.replies.map((r) => phrasesIn(r.text, banned));
+      const flagged = raw.replies.map((r) => [...phrasesIn(r.text, banned), ...pivot(r)]);
       // An opener ("lol", "wait", "ok but"...) in more than 2 of the 5 reads like a tic: drop it from the extra ones.
       for (const o of OPENERS) {
         const withIt = raw.replies.map((r, i) => (phrasesIn(r.text, [o]).length ? i : -1)).filter((i) => i >= 0);
@@ -345,8 +352,7 @@ export function createApp({ store, ai, appToken, log = console, hourlyLimit = HO
         }
       }
       // Hinge comments are capped at 150 characters: shorten any profile comment that's over.
-      const profileComment = b.mode === "prompt" || String(raw.read?.kind ?? "").startsWith("profile");
-      const tooLong = profileComment ? raw.replies.map((r, i) => [i, r.text]).filter(([, t]) => t.length > HINGE_CHAR_LIMIT) : [];
+      const tooLong = firstComment ? raw.replies.map((r, i) => [i, r.text]).filter(([, t]) => t.length > HINGE_CHAR_LIMIT) : [];
       if (tooLong.length && ai.rewriteTexts) {
         try {
           const short = await ai.rewriteTexts({
