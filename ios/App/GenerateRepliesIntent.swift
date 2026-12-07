@@ -22,6 +22,9 @@ struct GenerateRepliesIntent: AppIntent {
             \.$tone
             \.$side
             \.$pickHere
+            // Has to be listed here: since iOS 18, the "Type my own…" text box doesn't appear for a parameter
+            // left out of the summary (requestValue fails with error 4099 instead).
+            \.$myTake
         }
     }
 
@@ -53,12 +56,15 @@ struct GenerateRepliesIntent: AppIntent {
     var pickedReply: String
 
     /// Holds what you type after picking "Type my own…": how Rizzio should tackle the reply.
-    @Parameter(title: "Your own take", default: "")
+    @Parameter(title: "Your own take", description: "Rizzio asks for this when you pick \"Type my own…\". Leave it empty here.", default: "")
     var myTake: String
 
     /// Holds the prompt or photo picked when it asks.
     @Parameter(title: "Picked prompt", default: "")
     var pickedHook: String
+
+    /// The text box after "Type my own…": where you want the replies to go, in your own words.
+    static let ownTakeQuestion = "Where should the replies go? Say it your way, e.g. tease the 9am thing, ask about the dog, suggest tacos"
 
     /// Returns the 5 replies as a list, so the shortcut can show them with "Choose from List" and copy the one you tap.
     func perform() async throws -> some IntentResult & ReturnsValue<[String]> {
@@ -145,7 +151,7 @@ struct GenerateRepliesIntent: AppIntent {
                     if picked == typeOwn {
                         // A text box: say in your own words how to tackle it ("agree but tease her about the 9am").
                         BackTapLog.step("waiting for your own take", asking: true)
-                        let take = try await $myTake.requestValue(IntentDialog(stringLiteral: "How should Rizzio reply? Say it your way"))
+                        let take = try await $myTake.requestValue(IntentDialog(stringLiteral: Self.ownTakeQuestion))
                             .trimmingCharacters(in: .whitespacesAndNewlines)
                         if !take.isEmpty { instruction = "Reply the way the user wants to tackle it: \(take.prefix(250)). All 5 messages follow this." }
                     } else {
@@ -210,7 +216,7 @@ struct GenerateRepliesIntent: AppIntent {
                     if picked == typeOwn {
                         // A text box: say in your own words how to tackle it ("agree but tease her about the 9am").
                         BackTapLog.step("waiting for your own take", asking: true)
-                        let typed = try await $myTake.requestValue(IntentDialog(stringLiteral: "How should Rizzio reply? Say it your way"))
+                        let typed = try await $myTake.requestValue(IntentDialog(stringLiteral: Self.ownTakeQuestion))
                         let take = typed.trimmingCharacters(in: .whitespacesAndNewlines)
                         if !take.isEmpty {
                             BackTapLog.step("writing replies")
