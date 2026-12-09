@@ -33,7 +33,7 @@ const ARMS = (opt("arms") ?? "a,b").split(",");
 const MODEL = opt("model") ?? "claude-haiku-5-5"; // what Premium uses, so B runs on the same model as A
 const JUDGE = opt("judge") ?? "claude-opus-5-5";
 const OUT = opt("out") ?? new URL(`../eval/results/ab-${new Date().toISOString().replace(/[:.]/g, "-")}`, import.meta.url).pathname;
-mkdirSync(OUT, { recursive: true });
+
 
 const fixture = JSON.parse(readFileSync(new URL("../eval/ab/persona.json", import.meta.url), "utf8"));
 const { cases: allCases } = JSON.parse(readFileSync(new URL("../eval/cases.json", import.meta.url), "utf8"));
@@ -43,7 +43,7 @@ const cases = only ? allCases.filter((c) => only.some((o) => c.id.startsWith(o))
 // ---- the same automatic checks for both versions ----
 const STOCK = /\b(bold (pick|move|claim|take|choice)|i respect|respectfully|sweet spot|elite|iconic|a whole vibe|die on that hill|i'?m impressed|genuinely|underrated|the way you|something about you)\b/i;
 const gush = personaPhrases(fixture.persona);
-function check(c, texts) {
+export function check(c, texts) {
   const lower = fixture.persona.toggles.lowercase;
   const noEmoji = fixture.persona.toggles.noEmoji;
   const issues = [];
@@ -423,6 +423,7 @@ function save(name, rows) {
 }
 
 if (process.argv[1] === new URL(import.meta.url).pathname) {
+  mkdirSync(OUT, { recursive: true });
   console.log(`Results: ${OUT}`);
   const a = ARMS.includes("a") ? load("a") ?? save("a", await runA()) : load("a");
   const b = ARMS.includes("b") ? load("b") ?? save("b", await runB()) : load("b");
