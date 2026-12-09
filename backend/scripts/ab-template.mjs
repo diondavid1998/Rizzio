@@ -88,7 +88,7 @@ async function runA() {
       const texts = r.replies.map((x) => x.text);
       const calls = r.usage ?? null; // per Claude call: step, model, ms, tokens (servers from this branch on)
       log(`A ${c.id.padEnd(20)} ${texts.length} replies ${secs(started)}${calls ? `, ${calls.length} Claude calls, ${tokens(calls)}` : ""}`);
-      return { id: c.id, texts, ms: Date.now() - started, timings: r.timings ?? null, calls };
+      return { id: c.id, texts, ms: Date.now() - started, timings: r.timings ?? null, calls, replies: r.replies.map((x) => ({ text: x.text, form: x.form, score: x.score })), read: { kind: r.read?.kind, stage: r.read?.stage, play: r.read?.play, needs: r.read?.needs, reference: r.read?.reference } };
     } catch (err) {
       log(`A ${c.id.padEnd(20)} ERROR ${err.message}`);
       return { id: c.id, texts: [], ms: Date.now() - started, error: err.message };
