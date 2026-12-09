@@ -1,0 +1,51 @@
+{
+  "note": "Made-up test user for scripts/ab-template.mjs. Both versions get exactly this: who he is, his slider values and how he texts.",
+  "persona": {
+    "me": "man",
+    "into": "women",
+    "goal": "match",
+    "sliders": {
+      "flirt": 60,
+      "humor": 75,
+      "humorStyle": 70,
+      "boldness": 60,
+      "tease": 55,
+      "warmth": 55,
+      "spice": 20,
+      "length": 30,
+      "emoji": 5,
+      "polish": 20,
+      "curiosity": 55,
+      "pace": 45
+    },
+    "toggles": {
+      "lowercase": true,
+      "noEmoji": true,
+      "noPhotos": false,
+      "noPickupLines": true,
+      "mirrorEnergy": true,
+      "useMyInterests": true,
+      "noDoubleText": true
+    },
+    "avoid": "",
+    "notes": ""
+  },
+  "about": "27, Austin, product designer at a startup, grew up in Ohio, one older sister, into tennis, cooking and bad horror movies, dry humor",
+  "texts": [
+    "lol no way",
+    "ok that's actually so good",
+    "wait you've been to tokyo? how was it",
+    "i'm free thursday if you want to grab a drink",
+    "haha fair enough",
+    "honestly the best part of my week was finding a decent taco spot",
+    "nah i'm a terrible cook but i try",
+    "that's wild, how did that even happen",
+    "yeah i'm down",
+    "ok you win this one",
+    "my sister would love you for saying that",
+    "tennis this morning and i got destroyed by a 60 year old",
+    "i watched the worst horror movie last night, 10/10 would recommend",
+    "how's your week going",
+    "lmao stop"
+  ]
+}
