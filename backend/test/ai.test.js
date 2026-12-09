@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import Anthropic from "@anthropic-ai/sdk";
-import { ClaudeAI } from "../src/ai.js";
+import { ClaudeAI, meter, meteredUsage } from "../src/ai.js";
 
 const badRequest = (msg) => new Anthropic.BadRequestError(400, { type: "error", error: { type: "invalid_request_error", message: msg } }, msg, new Headers());
 
@@ -112,4 +112,26 @@ test("profile screenshots: earlier screens come first, the current one last, wit
   assert.deepEqual(req.output_config.format.schema.properties.read.required.slice(0, 2), ["person", "hook"]);
   await ai.generateReplies({ memory: "m", requestText: "text only" });
   assert.equal(ai.client.calls.at(-1).output_config.effort, "medium");
+});
+
+test("meters each request's Claude calls: step, model, tokens and time, kept apart per request", async () => {
+  const ai = new ClaudeAI({ apiKey: "x" });
+  const c = fakeClient({ text: '{"scores":[{"n":1,"score":7,"issue":""}]}' });
+  const create = c.beta.messages.create;
+  c.beta.messages.create = async (req) => ({
+    ...(await create(req)),
+    model: req.model,
+    usage: { input_tokens: 120, cache_read_input_tokens: 900, cache_creation_input_tokens: 0, output_tokens: 80 },
+  });
+  ai.client = c;
+  const judge = () => ai.judgeReplies({ memory: "m", requestText: "r", read: {}, texts: ["hi"] });
+  const [one, two] = await Promise.all([
+    meter(async () => { await judge(); return meteredUsage(); }),
+    meter(async () => { await judge(); await judge(); return meteredUsage(); }),
+  ]);
+  assert.equal(one.length, 1);
+  assert.equal(two.length, 2, "a request sees only its own calls");
+  assert.deepEqual({ ...one[0], ms: 0 }, { step: "judge", model: "claude-haiku-5-5", ms: 0, input: 120, cacheRead: 900, cacheWrite: 0, output: 80 });
+  await judge();
+  assert.deepEqual(meteredUsage(), [], "calls outside a metered request aren't recorded");
 });

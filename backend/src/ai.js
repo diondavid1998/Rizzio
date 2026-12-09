@@ -1,7 +1,16 @@
 import Anthropic from "@anthropic-ai/sdk";
+import { AsyncLocalStorage } from "node:async_hooks";
 import { SLIDERS } from "./persona.js";
 import { ABOUT_SYSTEM, AUTOTUNE_SYSTEM, EXTRACT_SYSTEM, JUDGE_SYSTEM, PROFILE_SYSTEM, REPLY_SYSTEM } from "./prompts.js";
 import { PROFILE_REVIEW_SCHEMA, PROFILE_REVIEW_SYSTEM } from "./profileReview.js";
+
+// What each request's Claude calls cost: steps, models, tokens and time. The reply route runs inside meter(),
+// and preview (test) responses report it, so an eval can show the real time and tokens behind each reply set.
+const usageLog = new AsyncLocalStorage();
+export const meter = (fn) => usageLog.run([], fn);
+export function meteredUsage() {
+  return (usageLog.getStore() ?? []).map((c) => ({ ...c }));
+}
 
 /** How a reply responds to what was said. The model picks one per reply and must use at least 4 different ones. */
 export const REPLY_FORMS = [
@@ -200,6 +209,7 @@ export class ClaudeAI {
     const start = ClaudeAI.VARIANTS.indexOf(this.workingVariants.get(model) ?? "full");
     let response;
     let lastBadRequest = null;
+    const started = Date.now();
     for (const variant of ClaudeAI.VARIANTS.slice(start)) {
       try {
         response = await this.#request(variant, args);
@@ -228,6 +238,16 @@ export class ClaudeAI {
     if (!response) {
       throw new AIError(`AI error (400): ${String(lastBadRequest?.message ?? "request rejected").slice(0, 300)}`, 502);
     }
+    const u = response.usage ?? {};
+    usageLog.getStore()?.push({
+      step: args.step ?? "other",
+      model: response.model ?? model,
+      ms: Date.now() - started,
+      input: u.input_tokens ?? 0,
+      cacheRead: u.cache_read_input_tokens ?? 0,
+      cacheWrite: u.cache_creation_input_tokens ?? 0,
+      output: u.output_tokens ?? 0,
+    });
     if (response.stop_reason === "refusal") throw new AIError("The AI declined this one. Try a different screenshot or tone.", 422);
     const block = response.content.find((b) => b.type === "text");
     if (!block) throw new AIError("The AI returned nothing.", 502);
@@ -268,6 +288,7 @@ export class ClaudeAI {
       ],
       content,
       schema: REPLY_SCHEMA,
+      step: "write",
       model: plus ? this.plusModel : this.model,
       effort, // medium: reading who is asking whom for what needs real thinking, even for text-only prompts
     });
@@ -312,6 +333,7 @@ export class ClaudeAI {
       ],
       content,
       schema: JUDGE_SCHEMA,
+      step: "judge",
       effort: "low",
     });
     const byN = new Map(out.scores.map((s) => [s.n, s]));
@@ -334,6 +356,7 @@ export class ClaudeAI {
   /** Rewrites a few replies following one instruction (e.g. "make each under 150 characters"), same order back. */
   async rewriteTexts({ memory, texts, instruction, plus = false }) {
     const out = await this.#call({
+      step: "rewrite",
       model: plus ? this.plusModel : this.model,
       system: [
         { type: "text", text: REPLY_SYSTEM, cache_control: { type: "ephemeral" } },

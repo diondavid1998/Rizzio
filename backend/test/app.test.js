@@ -372,6 +372,7 @@ describe("review fixes", () => {
     ai.generateReplies = async (args) => ({ ...(await orig(args)), read: { kind: "profile_prompt", visible_hooks: ["Typical Sunday: naps", "Photo: Maya at the beach", "I'm looking for: coffee"], sides: [] } });
     const r1 = await call("POST", "/v1/replies", { mode: "auto", text: "screenshot", preview: true, persona: { toggles: { noPhotos: true } } });
     assert.deepEqual(r1.body.read.visible_hooks, ["Typical Sunday: naps", "I'm looking for: coffee"]);
+    assert.ok(Array.isArray(r1.body.usage), "test (preview) replies report the Claude calls behind them");
     const r2 = await call("POST", "/v1/replies", { mode: "auto", text: "screenshot", preview: true, persona: { toggles: { noPhotos: false } } });
     assert.equal(r2.body.read.visible_hooks.length, 3);
     ai.generateReplies = orig;

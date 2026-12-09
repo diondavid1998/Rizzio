@@ -86,8 +86,9 @@ async function runA() {
     try {
       const r = await rizzio("/v1/replies", "POST", user, { preview: true, persona: fixture.persona, mode: c.mode, text: c.text });
       const texts = r.replies.map((x) => x.text);
-      log(`A ${c.id.padEnd(20)} ${texts.length} replies ${secs(started)}`);
-      return { id: c.id, texts, ms: Date.now() - started };
+      const calls = r.usage ?? null; // per Claude call: step, model, ms, tokens (servers from this branch on)
+      log(`A ${c.id.padEnd(20)} ${texts.length} replies ${secs(started)}${calls ? `, ${calls.length} Claude calls, ${tokens(calls)}` : ""}`);
+      return { id: c.id, texts, ms: Date.now() - started, timings: r.timings ?? null, calls };
     } catch (err) {
       log(`A ${c.id.padEnd(20)} ERROR ${err.message}`);
       return { id: c.id, texts: [], ms: Date.now() - started, error: err.message };
@@ -121,13 +122,22 @@ export function templatePrompt(c) {
 // The Claude API itself, not whatever ANTHROPIC_BASE_URL a tool running this script may have set for its own use.
 let claude;
 const client = () => (claude ??= new Anthropic({ baseURL: "https://api.anthropic.com", maxRetries: 4 }));
-const usage = { [MODEL]: { in: 0, out: 0 }, [JUDGE]: { in: 0, out: 0 } };
-const PRICE = { "claude-haiku-5-5": [0.1, 0.5], "claude-sonnet-5-5": [2, 10], "claude-opus-5-5": [4, 20] }; // $ per million tokens
-const addUsage = (model, u) => {
-  usage[model] ??= { in: 0, out: 0 };
-  usage[model].in += (u?.input_tokens ?? 0) + (u?.cache_read_input_tokens ?? 0) + (u?.cache_creation_input_tokens ?? 0);
-  usage[model].out += u?.output_tokens ?? 0;
+// $ per million tokens (input, output). Cache reads bill at 0.1x input, cache writes at 1.25x (5-minute cache).
+const PRICE = { "claude-haiku-5-5": [0.1, 0.5], "claude-sonnet-5-5": [2, 10], "claude-opus-5-5": [4, 20] };
+const callOf = (step, msg, ms) => {
+  const u = msg.usage ?? {};
+  return { step, model: msg.model ?? MODEL, ms, input: u.input_tokens ?? 0, cacheRead: u.cache_read_input_tokens ?? 0, cacheWrite: u.cache_creation_input_tokens ?? 0, output: u.output_tokens ?? 0 };
 };
+const priceOf = (model) => PRICE[Object.keys(PRICE).find((k) => String(model).startsWith(k))] ?? [0, 0];
+const dollars = (calls) =>
+  (calls ?? []).reduce((n, c) => {
+    const [pi, po] = priceOf(c.model);
+    return n + (c.input * pi + c.cacheRead * pi * 0.1 + c.cacheWrite * pi * 1.25 + c.output * po) / 1e6;
+  }, 0);
+const sumOf = (calls, k) => (calls ?? []).reduce((n, c) => n + c[k], 0);
+const tokensIn = (calls) => sumOf(calls, "input") + sumOf(calls, "cacheRead") + sumOf(calls, "cacheWrite");
+const tokens = (calls) => `${tokensIn(calls)} in / ${sumOf(calls, "output")} out tokens, $${dollars(calls).toFixed(4)}`;
+const judgeCalls = [];
 const textOf = (msg) => msg.content.filter((b) => b.type === "text").map((b) => b.text).join("\n");
 
 async function runB() {
@@ -135,15 +145,15 @@ async function runB() {
     const started = Date.now();
     try {
       const msg = await client().messages.create({ model: MODEL, max_tokens: 16000, messages: [{ role: "user", content: templatePrompt(c) }] });
-      addUsage(MODEL, msg.usage);
+      const calls = [callOf("write", msg, Date.now() - started)];
       if (msg.stop_reason === "refusal") throw new Error("the model declined");
       const texts = textOf(msg)
         .split("\n")
         .map((l) => l.replace(/^\s*(\d+[.)]|[-*•])\s*/, "").replace(/^["“](.*)["”]$/, "$1").trim())
         .filter(Boolean)
         .slice(0, 5);
-      log(`B ${c.id.padEnd(20)} ${texts.length} replies ${secs(started)}`);
-      return { id: c.id, texts, ms: Date.now() - started };
+      log(`B ${c.id.padEnd(20)} ${texts.length} replies ${secs(started)}, ${tokens(calls)}`);
+      return { id: c.id, texts, ms: Date.now() - started, calls };
     } catch (err) {
       log(`B ${c.id.padEnd(20)} ERROR ${err.message}`);
       return { id: c.id, texts: [], ms: Date.now() - started, error: err.message };
@@ -210,7 +220,7 @@ async function judgeOnce(c, first, second) {
     output_config: { effort: "medium", format: { type: "json_schema", schema: VERDICT } },
     messages: [{ role: "user", content: judgePrompt(c, first, second) }],
   });
-  addUsage(JUDGE, msg.usage);
+  judgeCalls.push(callOf("judge", msg, 0));
   if (msg.stop_reason === "refusal") throw new Error("the judge declined");
   return JSON.parse(textOf(msg));
 }
@@ -238,6 +248,96 @@ async function runJudge(a, b) {
   });
 }
 
+// ---- speed and cost ----
+const avg = (xs) => (xs.length ? xs.reduce((n, x) => n + x, 0) / xs.length : null);
+const median = (xs) => {
+  if (!xs.length) return null;
+  const v = [...xs].sort((x, y) => x - y);
+  return v.length % 2 ? v[(v.length - 1) / 2] : (v[v.length / 2 - 1] + v[v.length / 2]) / 2;
+};
+const f1 = (n) => (n == null ? "n/a" : n.toFixed(1));
+const usd = (n) => (n == null ? "n/a" : `$${n.toFixed(4)}`);
+
+/** Per version: seconds (avg, median, slowest), Claude calls, tokens and dollars per reply set, and per step. */
+function armStats(rows) {
+  const ok = (rows ?? []).filter((r) => !r.error);
+  const metered = ok.filter((r) => r.calls?.length);
+  const steps = {};
+  for (const r of metered) {
+    for (const c of r.calls) {
+      steps[c.step] ??= { calls: 0, ms: [], in: [], out: [], dollars: [] };
+      const st = steps[c.step];
+      st.calls++;
+      st.ms.push(c.ms);
+      st.in.push(tokensIn([c]));
+      st.out.push(c.output);
+      st.dollars.push(dollars([c]));
+    }
+  }
+  return {
+    sets: ok.length,
+    errors: (rows ?? []).length - ok.length,
+    seconds: { avg: avg(ok.map((r) => r.ms / 1000)), median: median(ok.map((r) => r.ms / 1000)), max: ok.length ? Math.max(...ok.map((r) => r.ms / 1000)) : null },
+    metered: metered.length,
+    perSet: metered.length
+      ? {
+          calls: avg(metered.map((r) => r.calls.length)),
+          tokensIn: avg(metered.map((r) => tokensIn(r.calls))),
+          tokensOut: avg(metered.map((r) => sumOf(r.calls, "output"))),
+          dollars: avg(metered.map((r) => dollars(r.calls))),
+        }
+      : null,
+    total: metered.length ? { tokensIn: metered.reduce((n, r) => n + tokensIn(r.calls), 0), tokensOut: metered.reduce((n, r) => n + sumOf(r.calls, "output"), 0), dollars: metered.reduce((n, r) => n + dollars(r.calls), 0) } : null,
+    steps: Object.fromEntries(
+      Object.entries(steps).map(([k, st]) => [k, { calls: st.calls, avgSeconds: avg(st.ms) / 1000, avgTokensIn: avg(st.in), avgTokensOut: avg(st.out), avgDollars: avg(st.dollars) }]),
+    ),
+    models: [...new Set(metered.flatMap((r) => r.calls.map((c) => c.model)))],
+  };
+}
+
+function speedAndCost(a, b) {
+  const sa = armStats(a);
+  const sb = armStats(b);
+  const per1000 = (st) => (st.perSet ? `$${(st.perSet.dollars * 1000).toFixed(2)}` : "n/a");
+  const lines = [
+    `## Speed and cost`,
+    ``,
+    `Seconds are wall-clock for one reply set, as the user waits for it. Tokens and dollars are what Claude billed (cache reads at 0.1x, cache writes at 1.25x input price).`,
+    ``,
+    `| | A: pipeline | B: template |`,
+    `|---|---|---|`,
+    `| Model | ${sa.models.join(", ") || "n/a"} | ${sb.models.join(", ") || "n/a"} |`,
+    `| Reply sets (errors) | ${sa.sets} (${sa.errors}) | ${sb.sets} (${sb.errors}) |`,
+    `| Seconds: average | ${f1(sa.seconds.avg)} | ${f1(sb.seconds.avg)} |`,
+    `| Seconds: median | ${f1(sa.seconds.median)} | ${f1(sb.seconds.median)} |`,
+    `| Seconds: slowest | ${f1(sa.seconds.max)} | ${f1(sb.seconds.max)} |`,
+    `| Claude calls per set | ${f1(sa.perSet?.calls)} | ${f1(sb.perSet?.calls)} |`,
+    `| Tokens in per set | ${sa.perSet ? Math.round(sa.perSet.tokensIn) : "n/a"} | ${sb.perSet ? Math.round(sb.perSet.tokensIn) : "n/a"} |`,
+    `| Tokens out per set (incl. thinking) | ${sa.perSet ? Math.round(sa.perSet.tokensOut) : "n/a"} | ${sb.perSet ? Math.round(sb.perSet.tokensOut) : "n/a"} |`,
+    `| Cost per set | ${usd(sa.perSet?.dollars)} | ${usd(sb.perSet?.dollars)} |`,
+    `| Cost per 1,000 sets | ${per1000(sa)} | ${per1000(sb)} |`,
+    `| Total for this run | ${sa.total ? `${sa.total.tokensIn} in / ${sa.total.tokensOut} out, ${usd(sa.total.dollars)}` : "n/a"} | ${sb.total ? `${sb.total.tokensIn} in / ${sb.total.tokensOut} out, ${usd(sb.total.dollars)}` : "n/a"} |`,
+  ];
+  if (!sa.metered && a?.length) lines.push(``, `A's tokens aren't shown: the server it ran against doesn't report them yet (they come with the server code on this branch).`);
+  for (const [name, st] of [["A", sa], ["B", sb]]) {
+    if (!Object.keys(st.steps).length) continue;
+    lines.push(``, `**${name}, per step (averages)**`, ``, `| Step | Calls | Seconds | Tokens in | Tokens out | Cost |`, `|---|---|---|---|---|---|`);
+    for (const [k, v] of Object.entries(st.steps)) lines.push(`| ${k} | ${v.calls} | ${f1(v.avgSeconds)} | ${Math.round(v.avgTokensIn)} | ${Math.round(v.avgTokensOut)} | ${usd(v.avgDollars)} |`);
+  }
+  lines.push(``, `**Each case**`, ``, `| Case | A seconds | A write / judge (s) | A tokens in / out | A cost | B seconds | B tokens in / out | B cost |`, `|---|---|---|---|---|---|---|---|`);
+  for (const c of cases) {
+    const ra = a?.find((r) => r.id === c.id);
+    const rb = b?.find((r) => r.id === c.id);
+    const t = ra?.timings;
+    const io = (r) => (r?.calls?.length ? `${tokensIn(r.calls)} / ${sumOf(r.calls, "output")}` : "n/a");
+    lines.push(
+      `| ${c.id} | ${ra ? (ra.error ? "error" : f1(ra.ms / 1000)) : "-"} | ${t ? `${f1(t.generateMs / 1000)} / ${f1((t.judgeMs ?? 0) / 1000)}` : "n/a"} | ${io(ra)} | ${ra?.calls?.length ? usd(dollars(ra.calls)) : "n/a"} | ${rb ? (rb.error ? "error" : f1(rb.ms / 1000)) : "-"} | ${io(rb)} | ${rb?.calls?.length ? usd(dollars(rb.calls)) : "n/a"} |`,
+    );
+  }
+  if (judgeCalls.length) lines.push(``, `The blind judge (${JUDGE}, test only, not part of either version) used ${tokensIn(judgeCalls)} tokens in / ${sumOf(judgeCalls, "output")} out over ${judgeCalls.length} judgings: ${usd(dollars(judgeCalls))}.`);
+  return { lines, A: sa, B: sb, judge: judgeCalls.length ? { judgings: judgeCalls.length, dollars: dollars(judgeCalls) } : null };
+}
+
 // ---- report ----
 function report(a, b, judged) {
   const done = judged.filter((j) => !j.error);
@@ -247,19 +347,14 @@ function report(a, b, judged) {
   const ia = issues(a);
   const ib = issues(b);
   const kinds = [...new Set([...ia, ...ib].map((i) => i.kind))];
-  const ms = (rows) => rows.reduce((n, r) => n + r.ms, 0) / Math.max(1, rows.length) / 1000;
-  const cost = Object.entries(usage).map(([m, u]) => {
-    const [pi, po] = PRICE[m] ?? [0, 0];
-    return { model: m, ...u, dollars: (u.in * pi + u.out * po) / 1e6 };
-  });
+  const sc = speedAndCost(a, b);
   const summary = {
     cases: cases.length,
     judged: done.length,
     wins: { A: count("A"), B: count("B"), tie: count("tie") },
     scores: Object.fromEntries(["reply_chance", "specific", "sounds_like_him", "natural", "misreads"].map((k) => [k, { A: mean("A", k), B: mean("B", k) }])),
     checks: Object.fromEntries(kinds.map((k) => [k, { A: ia.filter((i) => i.kind === k).length, B: ib.filter((i) => i.kind === k).length }])),
-    avgSeconds: { A: ms(a), B: ms(b) },
-    cost,
+    speedAndCost: { A: sc.A, B: sc.B, judge: sc.judge },
   };
   const lines = [
     `# Rizzio pipeline (A) vs fill-in-the-blanks prompt (B)`,
@@ -272,7 +367,8 @@ function report(a, b, judged) {
     `| Ties / split | ${summary.wins.tie} | |`,
     ...Object.entries(summary.scores).map(([k, v]) => `| ${k}${k === "misreads" ? " (per 5 replies, lower is better)" : " (1-10)"} | ${v.A.toFixed(1)} | ${v.B.toFixed(1)} |`),
     ...Object.entries(summary.checks).map(([k, v]) => `| check: ${k} | ${v.A} | ${v.B} |`),
-    `| Avg seconds | ${summary.avgSeconds.A.toFixed(1)} | ${summary.avgSeconds.B.toFixed(1)} |`,
+    ``,
+    ...sc.lines,
     ``,
     `## Each case`,
   ];
@@ -293,6 +389,14 @@ function report(a, b, judged) {
 // ---- helpers ----
 function log(s) {
   console.log(s);
+}
+function printSpeed(sc) {
+  for (const [name, st] of [["A (pipeline)", sc.A], ["B (template)", sc.B]]) {
+    if (!st.sets) continue;
+    const p = st.perSet;
+    console.log(`  ${name}: ${f1(st.seconds.avg)}s avg, ${f1(st.seconds.median)}s median, ${f1(st.seconds.max)}s slowest` + (p ? `; ${f1(p.calls)} calls, ${Math.round(p.tokensIn)} in / ${Math.round(p.tokensOut)} out tokens, ${usd(p.dollars)} per set` : "; tokens not reported"));
+  }
+  if (sc.judge) console.log(`  judge: ${sc.judge.judgings} judgings, ${usd(sc.judge.dollars)}`);
 }
 function secs(started) {
   return `${Math.round((Date.now() - started) / 1000)}s`;
@@ -328,10 +432,13 @@ if (process.argv[1] === new URL(import.meta.url).pathname) {
     console.log(`\nA (pipeline) won ${s.wins.A}, B (template) won ${s.wins.B}, ${s.wins.tie} tied or split, of ${s.judged} judged.`);
     for (const [k, v] of Object.entries(s.scores)) console.log(`  ${k.padEnd(16)} A ${v.A.toFixed(1)}  B ${v.B.toFixed(1)}`);
     for (const [k, v] of Object.entries(s.checks)) console.log(`  check: ${k.padEnd(20)} A ${v.A}  B ${v.B}`);
-    console.log(`  avg seconds      A ${s.avgSeconds.A.toFixed(1)}  B ${s.avgSeconds.B.toFixed(1)}`);
-    console.log(`  cost: ${s.cost.map((c) => `${c.model} $${c.dollars.toFixed(3)}`).join(", ")}`);
+    printSpeed(s.speedAndCost);
     console.log(`\nReport: ${OUT}/report.md`);
   } else {
-    console.log(`\nSaved ${[a && "A", b && "B"].filter(Boolean).join(" and ")}. Run again with --out ${OUT} and the other arm to finish.`);
+    // One version only: still write its speed and cost.
+    const sc = speedAndCost(a ?? [], b ?? []);
+    writeFileSync(`${OUT}/stats.md`, sc.lines.join("\n"));
+    printSpeed(sc);
+    console.log(`\nSaved ${[a && "A", b && "B"].filter(Boolean).join(" and ")} (stats in ${OUT}/stats.md). Run again with --out ${OUT} and the other arm to finish.`);
   }
 }

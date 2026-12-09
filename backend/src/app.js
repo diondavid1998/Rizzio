@@ -1,6 +1,6 @@
 import express from "express";
 import { timingSafeEqual } from "node:crypto";
-import { AIError } from "./ai.js";
+import { AIError, meter, meteredUsage } from "./ai.js";
 import { PROFILE_RULES, SIGNAL_KINDS } from "./db.js";
 import { randomUUID } from "node:crypto";
 import { ImportError, parseExport, summarizeSenders } from "./importers.js";
@@ -230,7 +230,7 @@ export function createApp({ store, ai, appToken, log = console, hourlyLimit = HO
   });
 
   /** Write 5 replies in the user's voice. */
-  app.post("/v1/replies", rateLimit, async (req, res, next) => {
+  app.post("/v1/replies", rateLimit, (_req, _res, next) => meter(next), async (req, res, next) => {
     try {
       const b = req.body ?? {};
       if (!MODES.includes(b.mode)) return res.status(400).json({ error: "mode must be auto, prompt, chat or draft." });
@@ -380,7 +380,7 @@ export function createApp({ store, ai, appToken, log = console, hourlyLimit = HO
       if (result.read) delete result.read.transcript;
       // Previews (Test drive, the eval script) also say if the judge failed, to make that visible.
       timings.totalMs = Date.now() - t0;
-      res.json({ generationId, ...result, ...(Object.keys(bySide).length ? { bySide } : {}), ...(outcomes.length ? { outcomes } : {}), ...(preview ? { timings, ...(judgeError ? { judgeError } : {}) } : {}) });
+      res.json({ generationId, ...result, ...(Object.keys(bySide).length ? { bySide } : {}), ...(outcomes.length ? { outcomes } : {}), ...(preview ? { timings, usage: meteredUsage(), ...(judgeError ? { judgeError } : {}) } : {}) });
     } catch (err) {
       next(err);
     }
