@@ -14,6 +14,7 @@
 //   node scripts/ab-template.mjs --only askout,chat # some cases (ids or id prefixes)
 //
 // Env: RIZZIO_URL (the server for A), APP_TOKEN (if that server has one), ANTHROPIC_API_KEY (B and the judge).
+// Behind an HTTPS proxy (Claude Code on the web), run it with NODE_USE_ENV_PROXY=1 so Node's fetch uses the proxy.
 // Results go to eval/results/ab-<time>/ (git-ignored): a.json, b.json, judge.json and report.md.
 // Each arm's file is reused when you pass --out with a folder that already has it, so a judged run can be resumed.
 // Cost: A ~0.4 cents a case, B ~0.1 cents a case, the judge ~2-4 cents a case (two judgings on Claude Opus).
