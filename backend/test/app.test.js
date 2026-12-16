@@ -474,6 +474,21 @@ describe("review fixes", () => {
     assert.equal((await call("GET", "/v1/me/lines")).body.lines.length, 0);
   });
 
+  test("a reply the model calls a saved line, but that isn't one of the user's, still follows the persona", async () => {
+    ai.replyTexts = ["Coffee guess is my audition, I'm nervous", "b", "c", "d", "e"];
+    const origGen = ai.generateReplies.bind(ai);
+    ai.generateReplies = async (args) => {
+      const out = await origGen(args);
+      out.replies[0].form = "saved_line";
+      return out;
+    };
+    const r = await call("POST", "/v1/replies", { mode: "prompt", text: "The way to win me over is: guess my coffee order", preview: true, persona: { toggles: { lowercase: true } } });
+    const reply = r.body.replies.find((x) => x.text.includes("audition"));
+    assert.equal(reply.text, "coffee guess is my audition, i'm nervous");
+    assert.notEqual(reply.form, "saved_line");
+    ai.generateReplies = origGen;
+  });
+
   test("10 candidates are judged and only the best reach the user; picks teach the ranking model", async () => {
     ai.replyTexts = Array.from({ length: 10 }, (_, i) => `candidate ${i}`);
     ai.judgeReplies = async (args) => {

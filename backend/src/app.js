@@ -292,6 +292,9 @@ export function createApp({ store, ai, appToken, log = console, hourlyLimit = HO
       const effort = preview && ["low", "medium", "high"].includes(b.effort) ? b.effort : looksLikeProfile ? "low" : "medium";
       const raw = await ai.generateReplies({ memory, requestText, image, earlier, plus, effort });
       const timings = { generateMs: Date.now() - t0 };
+      // "saved_line" means one of the user's own saved lines: it's sent word for word and skips the persona clean-ups.
+      // A candidate the model labels that way without matching one of them is an ordinary reply.
+      raw.replies = (raw.replies ?? []).map((r) => (r.form === "saved_line" && !closestLine(r.text, savedLines) ? { ...r, form: "hook" } : r));
       // Ways to reply offered without a take to agree or disagree with (a boundary, what they want from the user):
       // give them a topic anyway, so the app still asks which way to go.
       // The user is asked how to reply after every screenshot: make sure there are options and a topic.

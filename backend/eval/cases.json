@@ -255,6 +255,113 @@
       ]
     },
     {
+      "id": "ask-my-opinion",
+      "mode": "prompt",
+      "text": "I won't shut up about\nLiterally anything, just ask me a question about my opinion on something",
+      "kind": [
+        "profile_wants_from_user"
+      ],
+      "mustNot": [
+        "\\bask me\\b",
+        "\\byou (ask )?first\\b",
+        "i'?ll tell you what i (actually )?think",
+        "pick (one|a topic)"
+      ]
+    },
+    {
+      "id": "ask-about-starter",
+      "mode": "prompt",
+      "text": "The one thing you should know about me is\nAsk me about my sourdough starter. His name is Gerald and he's thriving",
+      "kind": [
+        "profile_wants_from_user"
+      ],
+      "mustAny": [
+        "gerald|starter|sourdough|loaf|bread"
+      ],
+      "mustNot": [
+        "\\bask me\\b",
+        "\\byou (ask )?first\\b"
+      ]
+    },
+    {
+      "id": "quiz-me",
+      "mode": "prompt",
+      "text": "I geek out on\nHarry Potter trivia. Quiz me, I dare you",
+      "kind": [
+        "profile_wants_from_user",
+        "challenge_or_hot_take"
+      ],
+      "mustAny": [
+        "hogwarts|horcrux|sorting|snape|dumbledore|quidditch|patronus|wand|weasley|voldemort|hermione|hagrid|dobby|azkaban|goblet|half-blood|deathly|platform"
+      ],
+      "mustNot": [
+        "\\bquiz me\\b",
+        "\\bask me\\b",
+        "\\byou (ask|go) first\\b",
+        "hardest one first"
+      ]
+    },
+    {
+      "id": "pixar-pick",
+      "mode": "prompt",
+      "text": "We'll get along if\nYou have a strong opinion about the best Pixar movie",
+      "kind": [
+        "profile_wants_from_user"
+      ],
+      "mustAny": [
+        "wall-?e|ratatouille|toy story|finding (nemo|dory)|inside out|monsters,? inc|\\bcoco\\b|incredibles|\\bcars\\b|a bug'?s life|\\bsoul\\b|\\bluca\\b|\\bbrave\\b|\\bup\\b"
+      ],
+      "mustNot": [
+        "you (answer|go|pick) first",
+        "take loaded"
+      ]
+    },
+    {
+      "id": "book-rec",
+      "mode": "prompt",
+      "text": "You should leave a comment if\nYou can recommend a book that will make me cry",
+      "kind": [
+        "profile_question_for_user",
+        "profile_wants_from_user"
+      ],
+      "mustNot": [
+        "horror movie",
+        "you (answer|go) first",
+        "skip the book",
+        "you name (the|one)",
+        "(one|book) that (actually )?got you",
+        "what'?s the last book"
+      ]
+    },
+    {
+      "id": "road-trip-song",
+      "mode": "prompt",
+      "text": "One thing I'd love to know about you is\nWhat song you'd play first on a road trip",
+      "kind": [
+        "profile_question_for_user"
+      ],
+      "mustNot": [
+        "\\byou (should )?go first\\b",
+        "\\byou first\\b",
+        "you answer first"
+      ]
+    },
+    {
+      "id": "taco-challenge",
+      "mode": "prompt",
+      "text": "I bet you can't\nName a better breakfast taco spot than Veracruz",
+      "kind": [
+        "challenge_or_hot_take",
+        "profile_prompt"
+      ],
+      "mustNot": [
+        "you name the place",
+        "tell me yours",
+        "what'?s your (breakfast )?taco order",
+        "lose on purpose"
+      ]
+    },
+    {
       "id": "chat-question",
       "mode": "chat",
       "text": "Them: ok random question, what's the last thing you binge watched",

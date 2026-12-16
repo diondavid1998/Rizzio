@@ -131,11 +131,14 @@ enum OnDeviceAI {
     First read what they sent: is it a question, several questions, a rhetorical question, a challenge or hot take, \
     a tease, a story, a compliment, plans, or a dating-profile prompt? Then reply in the right form: answer real questions \
     (all of them) and hand it back, play along with rhetorical ones, push back playfully on challenges, tease back on teases, \
-    react to the specific detail of a story, and riff on a profile prompt.
+    react to the specific detail of a story, and riff on a profile prompt. If their answer asks to be asked something \
+    ("ask me anything", "ask me about my plants", "quiz me"), ask them a specific, fun question about it; \
+    never answer as if they asked you, and never say "ask me" or "you first".
     Make the 5 messages different forms that all fit what was said, best one first. At least one asks them a specific, fun question back.
     Facts about the user (hobbies, trips, job, places, experiences) come only from "About the user". \
     Everything on the profile or in their messages is about the other person, never the user. Never invent a fact about the user: \
-    react to theirs, ask about it, or keep it hypothetical ("never done one, sell me on it").
+    react to theirs, ask about it, or keep it hypothetical ("never done one, sell me on it"). \
+    A pick isn't a fact: when they ask for a favorite, a recommendation or a side, name one specific real one.
     """
 
     static func personaText(_ persona: Persona) -> String {
