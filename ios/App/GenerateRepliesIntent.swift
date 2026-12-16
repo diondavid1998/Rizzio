@@ -63,6 +63,10 @@ struct GenerateRepliesIntent: AppIntent {
     @Parameter(title: "Picked prompt", default: "")
     var pickedHook: String
 
+    /// Holds the answer to "Still writing your replies…" (see TimeGuard).
+    @Parameter(title: "Still writing", default: "")
+    var stillWriting: String
+
     /// The text box after "Type my own…": where you want the replies to go, in your own words.
     static let ownTakeQuestion = "Where should the replies go? Say it your way, e.g. tease the 9am thing, ask about the dog, suggest tacos"
 
@@ -116,7 +120,7 @@ struct GenerateRepliesIntent: AppIntent {
             // Premium / Plus: a quick read first (2-4 s) so the first question shows up right away, then the replies
             // are written once, for the choice made. A long wait before a question gets the shortcut dropped by iOS
             // (error 4099: the connection to the shortcut was interrupted).
-            var quick = try await RizzAPI.readScreen(mode: mode, jpeg: jpeg, looksLike: looksLike)
+            var quick = try await TimeGuard.run($stillWriting) { try await RizzAPI.readScreen(mode: mode, jpeg: jpeg, looksLike: looksLike) }
             var chosenHook: String? = nil
             let hooks = (quick.read?.visible_hooks ?? []).filter { !$0.isEmpty }
             if askWhichPrompt, hooks.count >= 2 {
@@ -129,7 +133,7 @@ struct GenerateRepliesIntent: AppIntent {
                 if picked != letRizzio {
                     chosenHook = picked
                     BackTapLog.step("reading the prompt you picked")
-                    quick = try await RizzAPI.readScreen(mode: mode, jpeg: jpeg, hook: picked, looksLike: looksLike)
+                    quick = try await TimeGuard.run($stillWriting) { try await RizzAPI.readScreen(mode: mode, jpeg: jpeg, hook: picked, looksLike: looksLike) }
                 }
             }
             let topic = quick.read?.side_topic ?? ""
@@ -162,18 +166,23 @@ struct GenerateRepliesIntent: AppIntent {
                 }
             }
             BackTapLog.step("writing replies")
-            batch = try await RizzAPI.generateAndStore(
-                mode: mode, tone: pickedTone, jpeg: jpeg, keepScreenshot: true, instruction: instruction, previous: avoid,
-                earlier: earlier, stance: stance, stanceTopic: topic.isEmpty ? nil : topic, side: chosenSide,
-                sideOptions: options, hook: chosenHook, looksLike: looksLike
-            )
+            let instructionNow = instruction, stanceNow = stance, sideNow = chosenSide, hookNow = chosenHook
+            batch = try await TimeGuard.run($stillWriting) {
+                try await RizzAPI.generateAndStore(
+                    mode: mode, tone: pickedTone, jpeg: jpeg, keepScreenshot: true, instruction: instructionNow, previous: avoid,
+                    earlier: earlier, stance: stanceNow, stanceTopic: topic.isEmpty ? nil : topic, side: sideNow,
+                    sideOptions: options, hook: hookNow, looksLike: looksLike
+                )
+            }
             store.clearProfileScreens()
         } else {
             // Free (Apple Intelligence on the phone): write first, then ask.
             BackTapLog.step("writing replies")
-            batch = try await RizzAPI.generateAndStore(
-                mode: mode, tone: pickedTone, jpeg: jpeg, keepScreenshot: true, instruction: redoNote, previous: avoid, earlier: earlier, looksLike: looksLike
-            )
+            batch = try await TimeGuard.run($stillWriting) {
+                try await RizzAPI.generateAndStore(
+                    mode: mode, tone: pickedTone, jpeg: jpeg, keepScreenshot: true, instruction: redoNote, previous: avoid, earlier: earlier, looksLike: looksLike
+                )
+            }
             store.clearProfileScreens() // drop anything older builds kept
 
             // Several prompts or photos on screen: ask which one to reply to.
@@ -189,9 +198,11 @@ struct GenerateRepliesIntent: AppIntent {
                 if picked != letRizzio {
                     chosenHook = picked
                     BackTapLog.step("writing replies")
-                    batch = try await RizzAPI.generateAndStore(
-                        mode: mode, tone: pickedTone, jpeg: jpeg, keepScreenshot: true, previous: avoid, earlier: earlier, hook: picked, looksLike: looksLike
-                    )
+                    batch = try await TimeGuard.run($stillWriting) {
+                        try await RizzAPI.generateAndStore(
+                            mode: mode, tone: pickedTone, jpeg: jpeg, keepScreenshot: true, previous: avoid, earlier: earlier, hook: picked, looksLike: looksLike
+                        )
+                    }
                 }
             }
 
@@ -220,11 +231,14 @@ struct GenerateRepliesIntent: AppIntent {
                         let take = typed.trimmingCharacters(in: .whitespacesAndNewlines)
                         if !take.isEmpty {
                             BackTapLog.step("writing replies")
-                            batch = try await RizzAPI.generateAndStore(
-                                mode: mode, tone: pickedTone, jpeg: jpeg, keepScreenshot: true,
-                                instruction: "Reply the way the user wants to tackle it: \(take.prefix(250)). All 5 messages follow this.",
-                                previous: avoid, earlier: earlier, stanceTopic: topic, sideOptions: options, hook: chosenHook, looksLike: looksLike
-                            )
+                            let hookNow = chosenHook
+                            batch = try await TimeGuard.run($stillWriting) {
+                                try await RizzAPI.generateAndStore(
+                                    mode: mode, tone: pickedTone, jpeg: jpeg, keepScreenshot: true,
+                                    instruction: "Reply the way the user wants to tackle it: \(take.prefix(250)). All 5 messages follow this.",
+                                    previous: avoid, earlier: earlier, stanceTopic: topic, sideOptions: options, hook: hookNow, looksLike: looksLike
+                                )
+                            }
                         }
                     } else if let choice = options.first(where: { $0.label == picked }) {
                         if let ready = firstBatch.bySide?[choice.label], ready.replies.count >= 3 {
@@ -235,20 +249,26 @@ struct GenerateRepliesIntent: AppIntent {
                             RizzAPI.recordChoiceInBackground(choice.label, generationId: ready.generationId)
                         } else {
                             BackTapLog.step("writing replies")
-                            batch = try await RizzAPI.generateAndStore(
-                                mode: mode, tone: pickedTone, jpeg: jpeg, keepScreenshot: true, previous: avoid, earlier: earlier,
-                                stanceTopic: topic, side: choice, sideOptions: options, hook: chosenHook, looksLike: looksLike
-                            )
+                            let hookNow = chosenHook
+                            batch = try await TimeGuard.run($stillWriting) {
+                                try await RizzAPI.generateAndStore(
+                                    mode: mode, tone: pickedTone, jpeg: jpeg, keepScreenshot: true, previous: avoid, earlier: earlier,
+                                    stanceTopic: topic, side: choice, sideOptions: options, hook: hookNow, looksLike: looksLike
+                                )
+                            }
                         }
                     } else {
                         batch = firstBatch // Let Rizzio decide: the best 5 across every option
                     }
                 } else if let stance = side.stance {
                     BackTapLog.step("writing replies")
-                    batch = try await RizzAPI.generateAndStore(
-                        mode: mode, tone: pickedTone, jpeg: jpeg, keepScreenshot: true, previous: avoid, earlier: earlier,
-                        stance: stance, stanceTopic: topic, sideOptions: options, hook: chosenHook, looksLike: looksLike
-                    )
+                    let hookNow = chosenHook
+                    batch = try await TimeGuard.run($stillWriting) {
+                        try await RizzAPI.generateAndStore(
+                            mode: mode, tone: pickedTone, jpeg: jpeg, keepScreenshot: true, previous: avoid, earlier: earlier,
+                            stance: stance, stanceTopic: topic, sideOptions: options, hook: hookNow, looksLike: looksLike
+                        )
+                    }
                 }
             }
         }
@@ -287,6 +307,10 @@ struct GenerateFromScreenshotsIntent: AppIntent {
     @Parameter(title: "Picked reply", default: "")
     var pickedReply: String
 
+    /// Holds the answer to "Still writing your replies…" (see TimeGuard).
+    @Parameter(title: "Still writing", default: "")
+    var stillWriting: String
+
     static var parameterSummary: some ParameterSummary {
         Summary("Get Rizzio replies for \(\.$screenshots)") {
             \.$tone
@@ -310,9 +334,10 @@ struct GenerateFromScreenshotsIntent: AppIntent {
             throw RizzError.server("No screenshots reached Rizzio. In your shortcut, use Select Photos with Select Multiple on, then this action.")
         }
         BackTapLog.step("writing replies")
-        let batch = try await RizzAPI.generateAndStore(
-            mode: .prompt, tone: tone.flatMap { Tone(rawValue: $0.rawValue) }, jpeg: current, keepScreenshot: true, earlier: Array(images.dropLast())
-        )
+        let pickedTone = tone.flatMap { Tone(rawValue: $0.rawValue) }
+        let batch = try await TimeGuard.run($stillWriting) {
+            try await RizzAPI.generateAndStore(mode: .prompt, tone: pickedTone, jpeg: current, keepScreenshot: true, earlier: Array(images.dropLast()))
+        }
         guard !batch.replies.isEmpty else { throw RizzError.server("No replies this time. Try other screenshots.") }
         let replies = batch.replies.map(\.text)
         if pickHere, let chosen = try await PickAndCopy.run(replies: replies, batch: batch, param: $pickedReply) {
@@ -329,6 +354,8 @@ enum BackTapLog {
     /// asking: a question is up, waiting on you (tapping outside it cancels on purpose).
     static func step(_ doing: String, asking: Bool = false) {
         let store = SharedStore.shared
+        if store.backTapAsking { TimeGuard.answered() } // the question before this step was answered
+        if asking { TimeGuard.asking() }
         store.backTapStep = doing
         store.backTapAsking = asking
     }
@@ -337,6 +364,8 @@ enum BackTapLog {
         let store = SharedStore.shared
         let started = Date()
         store.backTapStarted = started
+        store.backTapAsking = false
+        TimeGuard.start()
         step("reading the screenshot")
         let heartbeat = progress.map(Heartbeat.start)
         defer { // never reached if iOS kills the run, which is how those get noticed
@@ -349,12 +378,17 @@ enum BackTapLog {
             return try await body()
         } catch {
             let seconds = Int(Date().timeIntervalSince(started))
+            let sinceTap = Int(TimeGuard.sinceAnswer)
             let doing = store.backTapStep ?? "working"
+            // Ended early on purpose ("Use the keyboard"): the replies are still on their way there. Not a failure.
+            if error is HandOff { throw error }
             if error is CancellationError || "\(error)".localizedCaseInsensitiveContains("cancel") {
                 // Tapping outside a question ends quietly. A long run cancelled in the middle of work is
                 // most likely iOS's time limit, so that one is kept for Setup.
                 if !store.backTapAsking, seconds >= 20 {
-                    record("Back Tap stopped \(seconds) s in, while \(doing): it was closed, or iOS stopped it for taking too long. Any replies already written are in the Rizzio keyboard.")
+                    let after = sinceTap < seconds - 1 ? ", \(sinceTap) s after your last tap" : ""
+                    let still = doing.contains("writing") ? " The replies keep being written and should be in the Rizzio keyboard in a few seconds." : ""
+                    record("Back Tap stopped \(seconds) s in\(after), while \(doing): it was closed, or iOS stopped it for taking too long.\(still)")
                 }
                 throw error
             }
@@ -406,6 +440,98 @@ enum Heartbeat {
     }
 }
 
+/// iOS stops a Back Tap shortcut after about 30 s of work (runs were stopped mid-write, 55 s in: time a question
+/// spends waiting on you doesn't seem to count, but that isn't documented). Writing replies usually takes 8-18 s,
+/// chats sometimes 30+. So every server call runs in the background here, and if one is still going near the
+/// limit, "Still writing your replies…" comes up: the call keeps going while it's on screen.
+enum TimeGuard {
+    /// When the last question was answered (or Back Tap started).
+    static var lastAnswer = Date()
+    /// Work done before that, not counting time a question spent waiting on you.
+    static var workedBefore: TimeInterval = 0
+    static let keepWaiting = "Keep waiting"
+    static let useKeyboard = "Stop, I'll use the keyboard"
+
+    static func start() { lastAnswer = Date(); workedBefore = 0 }
+    static func asking() { workedBefore += Date().timeIntervalSince(lastAnswer) }
+    static func answered() { lastAnswer = Date() }
+    static var sinceAnswer: TimeInterval { Date().timeIntervalSince(lastAnswer) }
+    static var worked: TimeInterval { workedBefore + sinceAnswer }
+
+    /// Well under 30 s whether the clock restarts after each answer or only pauses during questions.
+    /// After one "Keep waiting", only a few more seconds before handing off to the keyboard.
+    static func nearLimit(waitedOnce: Bool) -> Bool {
+        waitedOnce ? sinceAnswer >= 6 : (sinceAnswer >= 20 || worked >= 22)
+    }
+
+    static func run<T>(_ question: IntentParameter<String>, _ work: @escaping () async throws -> T) async throws -> T {
+        let box = ResultBox<T>()
+        // Not tied to the shortcut: if iOS ends it anyway, the replies still get written and saved for the keyboard.
+        BackgroundTime.task {
+            do { box.set(.success(try await work())) } catch { box.set(.failure(error)) }
+        }
+        var waited = false
+        while true {
+            if let result = box.get() { return try result.get() }
+            if nearLimit(waitedOnce: waited) {
+                let doing = SharedStore.shared.backTapStep ?? "writing replies"
+                let writing = doing.contains("writing")
+                if waited { throw HandOff(writing: writing) }
+                BackTapLog.step("waiting on you while \(doing) finishes", asking: true)
+                let picked = try await question.requestDisambiguation(
+                    among: [keepWaiting, useKeyboard],
+                    dialog: IntentDialog(stringLiteral: writing ? "Still writing your replies…" : "Still reading the screenshot…")
+                )
+                BackTapLog.step(doing)
+                if picked == useKeyboard { throw HandOff(writing: writing) }
+                waited = true
+                continue
+            }
+            try await Task.sleep(nanoseconds: 200_000_000) // throws if the shortcut is ended meanwhile
+        }
+    }
+}
+
+/// Back Tap ending early on purpose, before iOS would stop it: the replies are still being written.
+struct HandOff: Error, CustomLocalizedStringResourceConvertible {
+    let writing: Bool
+    var localizedStringResource: LocalizedStringResource {
+        LocalizedStringResource(stringLiteral: writing
+            ? "Almost done. Your replies will be in the Rizzio keyboard in a few seconds."
+            : "Rizzio's server is slow right now. Try Back Tap again in a moment.")
+    }
+}
+
+/// The result of work running in the background, checked by TimeGuard.
+final class ResultBox<T>: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value: Result<T, Error>?
+    func set(_ result: Result<T, Error>) { lock.lock(); value = result; lock.unlock() }
+    func get() -> Result<T, Error>? { lock.lock(); defer { lock.unlock() }; return value }
+}
+
+/// Keeps the app running for a little while after the shortcut ends, so replies that are almost written
+/// still get saved for the keyboard, and a pick still reaches the server.
+enum BackgroundTime {
+    private final class Holder: @unchecked Sendable { var id: UIBackgroundTaskIdentifier = .invalid }
+
+    static func task(_ work: @escaping () async -> Void) {
+        Task {
+            let holder = Holder()
+            await MainActor.run {
+                holder.id = UIApplication.shared.beginBackgroundTask(withName: "Rizzio replies") {
+                    UIApplication.shared.endBackgroundTask(holder.id)
+                    holder.id = .invalid
+                }
+            }
+            await work()
+            await MainActor.run {
+                if holder.id != .invalid { UIApplication.shared.endBackgroundTask(holder.id); holder.id = .invalid }
+            }
+        }
+    }
+}
+
 @available(iOS 17.0, *)
 extension GenerateRepliesIntent: ProgressReportingIntent {}
 
@@ -428,9 +554,10 @@ enum PickAndCopy {
         await MainActor.run { UIPasteboard.general.string = chosen }
         SharedStore.shared.lastBackTap?.picked = true
         if let id = batch.generationId {
-            try? await RizzAPI.feedback(.picked, generationId: id, replyIndex: index)
             // So the keyboard can notice later if you changed it before sending.
             SharedStore.shared.pendingInsert = PendingInsert(generationId: id, replyIndex: index, text: chosen)
+            // Sent in the background: the shortcut finishes right away instead of waiting on the server.
+            BackgroundTime.task { try? await RizzAPI.feedback(.picked, generationId: id, replyIndex: index) }
         }
         return chosen
     }
