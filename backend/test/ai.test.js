@@ -88,8 +88,8 @@ test("replies: the model reads the message first and labels each reply's form", 
   assert.match(system, /Write 10 candidate messages/);
   assert.match(system, /profile_wants_from_user/);
   assert.ok(schema.properties.read.required.includes("play"), "the model settles on one read before writing");
-  assert.match(system, /At least two are a question back to them/);
-  assert.match(system, /comes from the user alone/);
+  assert.match(system, /Questions back to them: as many as the user's Questions rule says/);
+  assert.match(system, /The user's persona rules come first/);
   assert.match(system, /Never borrow their wording, tone or opinions/);
   assert.ok(schema.properties.read.required.includes("play"), "the model settles on the angle before writing");
   assert.ok(schema.properties.read.required.includes("side_topic"), "it spots prompts that invite taking a side");

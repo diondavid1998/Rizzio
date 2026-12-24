@@ -94,3 +94,50 @@ describe("humor they signal", () => {
     assert.ok(out.some((r) => r.form === "follow_up_question"), "the question back stays");
   });
 });
+
+describe("matching the persona's counts", () => {
+  const t = (text, traits, score = 7) => ({ c: { text, form: "guess", angle: "x" }, s: { score, issue: "", traits } });
+  const run = (rows, targets) => choose(rows.map((r) => r.c), { scores: rows.map((r) => r.s), targets });
+  const targets = (counts, words = [1, 40]) => ({ words, emoji: 0, polish: 50, counts });
+
+  test("Questions 0 of 5: the shown set asks nothing, even when questions score higher", () => {
+    const rows = [
+      t("what is the best taco in town", ["question"], 9),
+      t("which one is the lie", ["question"], 9),
+      t("how did you pull that off", ["question"], 9),
+      t("whistling is clearly fake", [], 7),
+      t("beyonce sounds made up", [], 7),
+      t("you would have led with skydiving", [], 7),
+      t("i refuse to believe that", [], 7),
+      t("parachutes check out honestly", [], 7),
+    ];
+    const shown = run(rows, targets({ question: [0, 0] }));
+    assert.equal(shown.length, 5);
+    assert.ok(shown.every((r) => !r.traits.includes("question")), shown.map((r) => r.text).join(" | "));
+  });
+
+  test("Flirty 2 of 5 picks exactly 2 flirty ones", () => {
+    const rows = [
+      ...["you seem trouble", "cute and right", "bet you blush", "dangerous smile"].map((x) => t(x, ["flirty"], 8)),
+      ...["tacos win", "sundays rule", "horror forever", "markets early"].map((x) => t(x, [], 7)),
+    ];
+    const shown = run(rows, targets({ flirty: [2, 2] }));
+    assert.equal(shown.filter((r) => r.traits.includes("flirty")).length, 2);
+  });
+
+  test("photos off: a reply about their photos is left out", () => {
+    const rows = [t("love the hiking pic", ["photo"], 10), ...["tacos win", "sunday plans sound elite", "crosswords are a sport", "true crime keeps me up", "farmers markets forever"].map((x) => t(x, [], 6))];
+    const shown = run(rows, targets({ photo: [0, 0] }));
+    assert.ok(!shown.some((r) => r.text.includes("hiking")));
+  });
+
+  test("Length: replies inside the word range are preferred", () => {
+    const rows = [
+      t("this one is way too long for a phrase setting honestly", [], 8),
+      t("way too long as well for the phrase setting here", [], 8),
+      ...["tacos win", "sundays rule", "crosswords forever", "horror nights", "markets early"].map((x) => t(x, [], 7)),
+    ];
+    const shown = run(rows, targets({}, [1, 5]));
+    assert.ok(shown.every((r) => r.text.split(" ").length <= 5), shown.map((r) => r.text).join(" | "));
+  });
+});

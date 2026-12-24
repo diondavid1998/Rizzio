@@ -7,6 +7,7 @@
 
 import { REPLY_FORMS } from "./ai.js";
 import { OPENERS, phrasesIn } from "./prompts.js";
+import { looksLikeQuestion } from "./persona.js";
 
 export const MAX_SHOWN = 5;
 export const MIN_SHOWN = 5; // always 5 when there are 5 candidates: the judge picks the best 5 of 10
@@ -122,12 +123,14 @@ export function describeTaste(taste) {
  * the best MAX_SHOWN (5); the weakest of the 10 candidates never make it.
  * Returns the chosen replies, best first, each with its `score`.
  */
-export function choose(candidates, { scores = null, flags = [], taste = null, wantJoke = false } = {}) {
+export function choose(candidates, { scores = null, flags = [], taste = null, wantJoke = false, targets = null } = {}) {
   const rows = candidates.map((r, i) => {
     // No judge (it failed, or too few candidates): keep the model's own order; flagged ones get rewritten later.
     const judge = scores?.[i]?.score ?? 10 - i * 0.1;
     const total = judge - (scores ? 1.5 * (flags[i]?.length ?? 0) : 0) + tasteBoost(taste, r);
-    return { r, i, judge, total, issue: scores?.[i]?.issue ?? "" };
+    // What it does (tagged by the judge), plus a question mark or question wording the judge may have missed.
+    const traits = [...new Set([...(scores?.[i]?.traits ?? []), ...(looksLikeQuestion(r.text) ? ["question"] : [])])];
+    return { r, i, judge, total, issue: scores?.[i]?.issue ?? "", traits };
   });
   const seen = new Set();
   const ranked = rows.sort((a, b) => b.total - a.total).filter((x) => {
@@ -138,6 +141,8 @@ export function choose(candidates, { scores = null, flags = [], taste = null, wa
   });
   // No judge: trust the model's own order (it already puts the best first).
   if (!scores) return ranked.slice(0, MAX_SHOWN).map((x) => ({ ...x.r, score: Math.round(x.judge * 10) / 10 }));
+  // The user's persona: the set of 5 whose traits best match the counts their sliders ask for.
+  if (targets) return pickForPersona(ranked, { targets, wantJoke }).map((x) => ({ ...x.r, score: Math.round(x.judge * 10) / 10, traits: x.traits }));
   // Greedy pick for variety: a candidate that repeats the form or most of the words of one already
   // picked loses points, so the set isn't five takes on the same idea.
   const words = (t) => new Set(t.toLowerCase().match(/[a-z0-9']{3,}/g) ?? []);
@@ -177,3 +182,73 @@ export function choose(candidates, { scores = null, flags = [], taste = null, wa
   if (wantJoke) keep(isJoke, isQ);
   return picked.map((x) => ({ ...x.r, score: Math.round(x.judge * 10) / 10 }));
 }
+
+// ---------- matching the persona ----------
+
+/**
+ * Judge points lost per reply a trait count is off by (Flirty asks for 2 of 5, the set has 4: -8).
+ * High on purpose: a count is only broken when the reply that fits is clearly bad (4+ points worse).
+ */
+const TRAIT_WEIGHT = 4;
+/** Rules the user switched off outright (their photos) cost far more. */
+const HARD_TRAITS = new Set(["photo"]);
+const HARD_WEIGHT = 10;
+/** Per word outside the Length range (the shown ones are rewritten to fit anyway, so this only breaks ties). */
+const WORD_WEIGHT = 0.4;
+
+const wordCount = (t) => t.trim().split(/\s+/).filter(Boolean).length;
+const overlapWords = (t) => new Set(t.toLowerCase().match(/[a-z0-9']{3,}/g) ?? []);
+
+/** How far a set is from the persona's counts, in judge points. */
+export function personaMiss(set, targets) {
+  let miss = 0;
+  for (const [trait, [lo, hi]] of Object.entries(targets?.counts ?? {})) {
+    const n = set.filter((x) => x.traits.includes(trait)).length;
+    const off = n < lo ? lo - n : n > hi ? n - hi : 0;
+    miss += off * (HARD_TRAITS.has(trait) ? HARD_WEIGHT : TRAIT_WEIGHT);
+  }
+  const [lo, hi] = targets?.words ?? [0, Infinity];
+  for (const x of set) {
+    const w = wordCount(x.r.text);
+    miss += Math.min(6, w < lo ? lo - w : w > hi ? w - hi : 0) * WORD_WEIGHT;
+  }
+  return miss;
+}
+
+/**
+ * Tries every set of 5 (252 for 10 candidates) and keeps the one with the best judge scores after
+ * variety and persona penalties, so the shown replies match the sliders' counts. Best first.
+ */
+function pickForPersona(ranked, { targets, wantJoke }) {
+  const k = Math.min(MAX_SHOWN, ranked.length);
+  const words = ranked.map((x) => overlapWords(x.r.text));
+  const pair = (a, b) => {
+    const [x, y] = [ranked[a], ranked[b]];
+    let p = x.r.form && x.r.form === y.r.form ? 0.75 : 0;
+    const shared = [...words[a]].filter((w) => words[b].has(w)).length / Math.max(1, Math.min(words[a].size, words[b].size));
+    if (shared >= 0.5) p += 1.5;
+    return p;
+  };
+  const jokeWanted = wantJoke && (targets.counts?.joke?.[1] ?? 1) > 0;
+  let best = null;
+  let bestVal = -Infinity;
+  const pick = [];
+  const walk = (start) => {
+    if (pick.length === k) {
+      const set = pick.map((j) => ranked[j]);
+      let val = set.reduce((sum, x) => sum + x.total, 0) - personaMiss(set, targets);
+      for (let a = 0; a < k; a++) for (let b = a + 1; b < k; b++) val -= pair(pick[a], pick[b]);
+      if (jokeWanted && !set.some((x) => x.traits.includes("joke") || x.r.form === "joke")) val -= TRAIT_WEIGHT;
+      if (val > bestVal) [best, bestVal] = [set, val];
+      return;
+    }
+    for (let j = start; j <= ranked.length - (k - pick.length); j++) {
+      pick.push(j);
+      walk(j + 1);
+      pick.pop();
+    }
+  };
+  walk(0);
+  return [...(best ?? [])].sort((a, b) => b.total - a.total);
+}
+

@@ -25,6 +25,8 @@ export const TOGGLES = [
   { key: "mirrorEnergy", text: "Mirror the other person's energy and message length." },
   { key: "useMyInterests", text: "Work in the user's own interests and life details when it fits." },
   { key: "noDoubleText", text: "Never write anything needy or chasing (no 'hello??', no guilt trips)." },
+  // Rendered on its own (see renderPersona): whether replies copy the user's own texting habits.
+  { key: "mimicMe", text: "" },
 ];
 
 export const GOALS = {
@@ -37,7 +39,7 @@ export const GOALS = {
 
 export const DEFAULT_PERSONA = {
   sliders: Object.fromEntries(SLIDERS.map((s) => [s.key, s.def])),
-  toggles: { lowercase: false, noEmoji: false, noPhotos: false, noPickupLines: true, mirrorEnergy: true, useMyInterests: true, noDoubleText: true },
+  toggles: { lowercase: false, noEmoji: false, noPhotos: false, noPickupLines: true, mirrorEnergy: true, useMyInterests: true, noDoubleText: true, mimicMe: true },
   goal: "match",
   avoid: "",
   notes: "",
@@ -56,6 +58,19 @@ export const GUSH_PHRASES = [
 /** Extra phrases to keep out of this persona's replies. */
 export function personaPhrases(persona) {
   return persona?.me === "man" && persona?.into === "women" ? GUSH_PHRASES : [];
+}
+
+/** The "Never mention" topics as phrases to catch in code ("politics, my ex" → politics, my ex, ex). */
+export function avoidPhrases(persona) {
+  const out = new Set();
+  for (const part of String(persona?.avoid ?? "").toLowerCase().split(/[,;/\n]|\band\b|\bor\b/)) {
+    const p = part.replace(/[^a-z0-9' ]+/g, " ").replace(/\s+/g, " ").trim();
+    if (p.length < 2) continue;
+    out.add(p);
+    const core = p.replace(/^(?:my|the|about|any|talking about|mentioning)\s+/, "");
+    if (core !== p && core.length >= 2) out.add(core);
+  }
+  return [...out];
 }
 
 const clamp = (n) => Math.max(0, Math.min(100, Math.round(n)));
@@ -94,42 +109,150 @@ Sounding like a straight guy texting a woman he's into:
 - Still follow the user's own voice and settings above all; this is about register, not about sounding like a stereotype.`;
 }
 
-function band(v) {
-  if (v <= 10) return "fully";
-  if (v <= 35) return "mostly";
-  if (v < 65) return "balanced between";
-  if (v < 90) return "mostly";
-  return "fully";
+// ---------- Settings as rules ----------
+// Every slider is a concrete, checkable rule (a word range, or how many of the 5 replies show a trait),
+// and the rules override the user's own texting habits ("Sound like me" only fills in what they don't decide).
+
+/** How many of the 5 replies show a trait at slider value v: 0-19 → 0, 20-39 → 1 … 80-99 → 4, 100 → 5. */
+export const outOfFive = (v) => Math.max(0, Math.min(5, Math.floor(v / 20)));
+
+/** Words per reply for the Length slider: 0 → 1-5, 35 → 9-14, 65 → 15-23, 100 → 23-32. */
+export function wordRange(v) {
+  return [Math.max(1, Math.round(1 + v * 0.22)), Math.round(5 + v * 0.27)];
 }
 
-/** Turns the sliders into instructions the reply model follows. */
+/** Hinge comments are capped at 150 characters (about 26 words). */
+const COMMENT_MAX_WORDS = 26;
+
+/** Mirror their energy: the word range moves halfway toward the length of their last message. */
+export function mirrorRange([lo, hi], theirWords) {
+  if (!theirWords) return [lo, hi];
+  const t = ((lo + hi) / 2 + theirWords) / 2;
+  const half = Math.max(2, Math.round(t * 0.3));
+  return [Math.max(1, Math.round(t - half)), Math.max(3, Math.round(t + half))];
+}
+
+/** Suggests meeting up: 0-39 → none, 40-59 → 1, 60-79 → 2, 80-99 → 3, 100 → 4 of the 5 (in a chat). */
+const paceCount = (v) => Math.max(0, Math.min(4, Math.floor((v - 20) / 20)));
+
+/** Traits the judge tags on each candidate, so the shown 5 can match the counts the settings ask for. */
+export const TRAITS = ["question", "joke", "deadpan", "goofy", "flirty", "bold", "tease", "warm", "cheeky", "asks_out", "asks_number", "uses_interest", "photo"];
+
+/**
+ * What the 5 shown replies should look like, from the persona and what's being replied to:
+ * words: [min, max] per reply; emoji: replies that carry emoji; polish: 0-100;
+ * counts: trait → [min, max] of the 5 that show it.
+ */
+export function personaTargets(persona, { firstComment = false, stage = "", theirWords = 0, length = null } = {}) {
+  const p = sanitizePersona(persona);
+  const s = p.sliders;
+  const t = p.toggles;
+  let words = wordRange(s.length);
+  if (length) words = length; // the keyboard's length meter for this one request
+  else if (t.mirrorEnergy && !firstComment && theirWords > 0) words = mirrorRange(words, theirWords);
+  if (firstComment) words = [Math.min(words[0], COMMENT_MAX_WORDS - 6), Math.min(words[1], COMMENT_MAX_WORDS)];
+  const exact = (n) => [n, n];
+  const jokes = outOfFive(s.humor);
+  const deadpan = Math.round((jokes * s.humorStyle) / 100);
+  let asksOut = paceCount(s.pace);
+  if (firstComment) asksOut = Math.floor(asksOut / 2);
+  else if (stage === "getting_to_know" && s.pace < 60) asksOut = 0;
+  let questions = outOfFive(s.curiosity);
+  let flirty = outOfFive(s.flirt);
+  let cheeky = outOfFive(s.spice);
+  let asksNumber = null;
+  if (p.goal === "date") asksOut = Math.max(asksOut, firstComment ? 1 : 2);
+  if (p.goal === "number") asksNumber = firstComment ? 0 : 2;
+  if (p.goal === "keepGoing") { asksOut = 0; questions = Math.max(questions, 3); }
+  if (p.goal === "friend") { asksOut = 0; flirty = 0; cheeky = 0; }
+  const counts = {
+    question: exact(questions),
+    joke: exact(jokes),
+    deadpan: exact(deadpan),
+    goofy: exact(jokes - deadpan),
+    flirty: exact(flirty),
+    bold: exact(outOfFive(s.boldness)),
+    tease: exact(outOfFive(s.tease)),
+    warm: exact(outOfFive(s.warmth)),
+    cheeky: exact(cheeky),
+    asks_out: exact(asksOut),
+    uses_interest: t.useMyInterests ? [1, 5] : [0, 0],
+  };
+  if (asksNumber !== null) counts.asks_number = exact(asksNumber);
+  if (t.noPhotos) counts.photo = [0, 0];
+  return { words, emoji: t.noEmoji ? 0 : outOfFive(s.emoji), polish: s.polish, counts };
+}
+
+/** "2 of the 5: a flirty edge; the other 3: friendly". */
+const few = (n, what, rest) => (n === 0 ? (rest ? `all 5: ${rest}` : `none of the 5: ${what}`) : n === 5 ? `all 5: ${what}` : `exactly ${n} of the 5: ${what}${rest ? `; the other ${5 - n}: ${rest}` : ""}`);
+
+function polishRule(v) {
+  if (v <= 10) return "all lowercase, no full stop at the end, relaxed grammar and texting shorthand (u, rn, ngl) where it fits";
+  if (v <= 35) return "casual texting: lowercase first letter, no full stop at the end, relaxed grammar";
+  if (v < 65) return "normal casual texting: capitals and punctuation as they come naturally";
+  if (v < 90) return "tidy: start with a capital letter, capital I, and end with a full stop or question mark";
+  return "polished and proper: full sentences, correct grammar and punctuation, capital letters, no slang or shorthand";
+}
+
+/** Turns the settings into the rules the reply model (and the judge) follow. */
 export function renderPersona(persona) {
   const p = sanitizePersona(persona);
-  const lines = [];
-  for (const s of SLIDERS) {
-    if (s.key === "emoji" && p.toggles.noEmoji) {
-      lines.push("- emoji: OFF. The user turned emoji off: no emoji at all in any reply.");
-      continue;
-    }
-    const v = p.sliders[s.key];
-    const where =
-      v < 35 ? `${band(v)} ${s.left}` : v < 65 ? `balanced between ${s.left} and ${s.right}` : `${band(v)} ${s.right}`;
-    lines.push(`- ${s.key}: ${v}/100 (0 = ${s.left}, 100 = ${s.right}) → ${where}`);
-  }
-  const rules = TOGGLES.filter((t) => p.toggles[t.key]).map((t) => `- ${t.text}`);
+  const s = p.sliders;
+  const t = p.toggles;
+  const tg = personaTargets(p);
+  const chat = personaTargets(p, { stage: "building_rapport" });
+  const first = personaTargets(p, { firstComment: true });
+  const c = (k) => tg.counts[k]?.[0] ?? 0;
+  const lines = [
+    `- Length (${s.length}/100): every message is ${tg.words[0]}-${tg.words[1]} words${first.words[1] < tg.words[1] ? ` (a comment on a dating profile: ${first.words[0]}-${first.words[1]} words, under 150 characters)` : ""}.`,
+    t.noEmoji ? "- Emoji: OFF. No emoji at all in any message." : `- Emoji (${s.emoji}/100): ${tg.emoji === 0 ? "no emoji in any message" : few(tg.emoji, "one or two emoji that fit", "no emoji")}.`,
+    `- Polish (${s.polish}/100): ${polishRule(s.polish)}.`,
+    `- Questions (${s.curiosity}/100): ${few(c("question"), "ask them something", "statements, guesses or takes that ask nothing")}. Exceptions: always answer a question they asked, and when they asked to be asked something, every message asks.`,
+    `- Flirty (${s.flirt}/100): ${few(c("flirty"), "a flirty edge (playful interest in them, a compliment with a wink, light romantic tension)", "friendly, no flirting")}.`,
+    `- Humor (${s.humor}/100): ${few(c("joke"), "a joke or a clearly funny line", "sincere, no joking")}.${c("joke") ? ` Humor style (${s.humorStyle}/100): of those jokes, ${c("deadpan")} dry and deadpan, ${c("goofy")} goofy and silly.` : ""}`,
+    `- Boldness (${s.boldness}/100): ${few(c("bold"), "bold (a daring take, a confident claim about them, a dare, a direct ask)", "easygoing and safe")}.`,
+    `- Teasing (${s.tease}/100): ${few(c("tease"), "a playful tease (a light roast or poke at them)", "supportive, no teasing")}.`,
+    `- Warmth (${s.warmth}/100): ${few(c("warm"), "warm and affectionate (kind, openly glad about them)", "cool and unbothered, a little aloof")}.`,
+    `- Spice (${s.spice}/100): ${few(c("cheeky"), "cheeky innuendo (suggestive, never explicit or crude)", "strictly PG")}.`,
+    `- Pace (${s.pace}/100): in a chat, ${few(chat.counts.asks_out[0], "ask them out or suggest a specific plan (a day and an activity)", "keep it in the chat, no hints at meeting up")}; on a first comment on a profile, ${few(first.counts.asks_out[0], "suggest meeting up", "no mention of meeting up")}.`,
+    `- Goal: ${GOALS[p.goal]}${p.goal === "number" ? " In a chat, exactly 2 of the 5 casually ask for their number or Instagram." : ""}${p.goal === "date" ? " In a chat, at least 2 of the 5 suggest a specific plan." : ""}${p.goal === "friend" ? " No flirting, innuendo or asking out, whatever the sliders say." : ""}${p.goal === "keepGoing" ? " Don't ask them out; at least 3 of the 5 ask them something." : ""}`,
+  ];
+  const rules = [];
+  if (t.lowercase) rules.push("- Write in all lowercase.");
+  if (t.noPhotos) rules.push("- Photos are OFF: never mention, describe, guess from or reply to their photos, photo captions or how they look; reply only to their written prompts, profile text and messages.");
+  if (t.noPickupLines) rules.push("- No canned pickup lines or cheesy puns.");
+  if (t.mirrorEnergy) rules.push("- Mirror their energy: in a chat, move the length halfway toward their last message (they wrote 3 words → shorter; a long excited message → longer and just as excited).");
+  rules.push(t.useMyInterests ? "- Use my interests: at least 1 of the 5 works in one of the user's own interests or details from About you, where it fits." : "- Don't bring up the user's own hobbies or life details unless they asked about the user.");
+  if (t.noDoubleText) rules.push("- Never needy or chasing: no 'hello??', no guilt trips, no taking silence personally.");
+  if (p.avoid.trim()) rules.push(`- Never bring up: ${p.avoid.trim()}. Not even in passing; if they mention it, reply to something else.`);
+  if (p.notes.trim()) rules.push(`- The user's own instructions (follow them in every message): ${p.notes.trim()}`);
   const parts = [
-    "## Persona settings (the user set these with sliders; follow them closely)",
+    "## Persona rules (the user set these; they override everything else, including how the user usually texts)",
+    "Each count is out of the 5 messages the user will see. Write the 10 candidates with about twice each count (3 of 5 → 6 of 10), so the best 5 can match exactly.",
     lines.join("\n"),
+    rules.join("\n"),
+    t.mimicMe
+      ? "Sound like me is ON: the user's wording, slang, pet phrases, what they notice and how they react come from their voice profile and real messages, but only where a rule above doesn't decide. When their habits and a rule disagree (length, emoji, capitals, questions, humor, flirting, boldness, pace), the rule wins."
+      : "Sound like me is OFF: don't copy how the user's messages are worded. Write in a natural voice for someone in their 20s that follows the rules above. Their About you facts still apply.",
   ];
   const who = renderWho(p);
   if (who) parts.unshift(who);
-  if (rules.length) parts.push("Rules:\n" + rules.join("\n"));
-  parts.push(`Goal: ${GOALS[p.goal]}`);
+  return parts.join("\n\n");
+}
+
+/** A plain description of the settings, for things that aren't 5 replies (the profile review). */
+export function describePersona(persona) {
+  const p = sanitizePersona(persona);
+  const lines = SLIDERS.map((s) => {
+    const v = p.sliders[s.key];
+    return `- ${s.key}: ${v}/100 (0 = ${s.left}, 100 = ${s.right})`;
+  });
+  const parts = ["## Persona settings (the user set these with sliders; follow them closely)", lines.join("\n")];
+  const who = renderWho(p);
+  if (who) parts.unshift(who);
+  if (p.toggles.lowercase) parts.push("Write in all lowercase.");
   if (p.avoid.trim()) parts.push(`Never bring up: ${p.avoid.trim()}`);
   if (p.notes.trim()) parts.push(`The user's extra instructions: ${p.notes.trim()}`);
-  parts.push(
-    "When these settings and the user's learned voice disagree on style details (length, emoji, capitalization), follow the settings: the user chose them on purpose.",
-  );
   return parts.join("\n\n");
 }
 
@@ -141,12 +264,35 @@ export function stripEmoji(text) {
   return text.replace(EMOJI, "").replace(/[ \t]{2,}/g, " ").replace(/ +([.,!?])/g, "$1").trim();
 }
 
+const QUESTION_START = /(^|[.!,]\s+|\b(?:and|so|but)\s+)(what|which|who|whose|how|why|where|when|is|are|was|were|do|does|did|have|has|would|could|can|will|should)\b[^.!]*$/i;
+/** A rough check for a question without its question mark ("which one is it", "pen or pencil"). */
+export const looksLikeQuestion = (text) => /\?/.test(text) || QUESTION_START.test(text.trim()) || /\b\w+ or \w+$/i.test(text.trim().replace(/[.!]+$/, ""));
+
+const ENDS_IN_EMOJI = /(?:\p{Extended_Pictographic}|[\u{FE0F}\u{200D}\u{1F3FB}-\u{1F3FF}])\s*$/u;
+
+/** Capitals and punctuation for the Polish slider (question: whether the reply asks something). */
+export function applyPolish(text, level, { question = looksLikeQuestion(text) } = {}) {
+  let t = text.trim();
+  if (!t) return t;
+  if (level <= 10) return t.toLowerCase().replace(/(?<!\.)\.$/, "");
+  if (level <= 35) return t.replace(/^[A-Z](?=[a-z' ])/, (c) => c.toLowerCase()).replace(/(?<!\.)\.$/, "");
+  if (level < 65) return t;
+  t = t
+    .replace(/^[a-z]/, (c) => c.toUpperCase())
+    .replace(/(^|[^\w'’])i(?=$|[\s'’,.!?])/g, "$1I")
+    .replace(/([.!?]\s+)([a-z])/g, (_, a, b) => a + b.toUpperCase());
+  if (!/[.!?…)"'”]$/.test(t) && !ENDS_IN_EMOJI.test(t)) t += question ? "?" : ".";
+  else if (question && /\.$/.test(t) && !/\.\.$/.test(t)) t = t.slice(0, -1) + "?";
+  return t;
+}
+
 /** Applies the persona's hard rules to finished replies, so they hold even if the model slips. */
 export function enforcePersona(persona, replies) {
   const p = sanitizePersona(persona);
   return replies.map((r) => {
     let text = r.text;
-    if (p.toggles.noEmoji) text = stripEmoji(text);
+    if (p.toggles.noEmoji || p.sliders.emoji < 20) text = stripEmoji(text);
+    text = applyPolish(text, p.sliders.polish, { question: r.traits ? r.traits.includes("question") : looksLikeQuestion(text) });
     if (p.toggles.lowercase) text = text.toLowerCase();
     return { ...r, text };
   }).filter((r) => r.text);

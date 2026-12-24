@@ -114,7 +114,7 @@ describe("replies", () => {
     assert.match(sent.memory, /Voice: profile v1/); // profile learned from the PUT
     assert.match(sent.requestText, /Tone for this request: flirty/);
     assert.match(sent.requestText, /not who is writing it/);
-    assert.match(sent.memory, /Persona settings/);
+    assert.match(sent.memory, /Persona rules/);
   });
 });
 
@@ -592,10 +592,10 @@ describe("persona", () => {
     await call("PUT", "/v1/me/persona", { persona: { sliders: { emoji: 0 }, toggles: { lowercase: true }, avoid: "politics" } });
     await call("POST", "/v1/replies", { mode: "prompt", text: "I love hiking" });
     const memory = ai.calls.replies.at(-1).memory;
-    assert.match(memory, /emoji: 0\/100/);
+    assert.match(memory, /Emoji \(0\/100\): no emoji/);
     assert.match(memory, /Write in all lowercase/);
     assert.match(memory, /Never bring up: politics/);
-    assert.match(ai.calls.replies.at(-1).requestText, /follow the persona settings/);
+    assert.match(ai.calls.replies.at(-1).requestText, /follow the persona rules/);
   });
 
   test("keyboard chat follow-ups and the Humor tone reach the model", async () => {
@@ -643,10 +643,10 @@ describe("persona", () => {
   test("Reply to their photos switch: off means prompts and text only", async () => {
     await call("PUT", "/v1/me/persona", { persona: { toggles: { noPhotos: true } } });
     await call("POST", "/v1/replies", { mode: "prompt", text: "Typical Sunday: church at 11" });
-    assert.match(ai.calls.replies.at(-1).memory, /Ignore their photos completely/);
+    assert.match(ai.calls.replies.at(-1).memory, /Photos are OFF/);
     await call("PUT", "/v1/me/persona", { persona: { toggles: { noPhotos: false } } });
     await call("POST", "/v1/replies", { mode: "prompt", text: "Typical Sunday: church at 11" });
-    assert.doesNotMatch(ai.calls.replies.at(-1).memory, /Ignore their photos/);
+    assert.doesNotMatch(ai.calls.replies.at(-1).memory, /Photos are OFF/);
   });
 
   test("About you can be drafted from the user's messages, without saving it", async () => {
@@ -821,9 +821,10 @@ describe("persona", () => {
     ai.replyTexts = ["ok but who hurt you 😂😂", "say less 👍🏽 friday?", "🇯🇵 trip soon?", "no emoji here :)", "❤️"];
     await call("PUT", "/v1/me/persona", { persona: { toggles: { noEmoji: true } } });
     const r = await call("POST", "/v1/replies", { mode: "prompt", text: "I love hiking" });
-    assert.match(ai.calls.replies.at(-1).memory, /emoji: OFF/);
+    assert.match(ai.calls.replies.at(-1).memory, /Emoji: OFF/);
     assert.deepEqual(r.body.replies.map((x) => x.text), ["ok but who hurt you", "say less friday?", "trip soon?", "no emoji here :)"]);
-    await call("PUT", "/v1/me/persona", { persona: { toggles: { noEmoji: false } } });
+    // With emoji on, the Emoji slider decides: at 100 every reply may carry them.
+    await call("PUT", "/v1/me/persona", { persona: { sliders: { emoji: 100 }, toggles: { noEmoji: false } } });
     const withEmoji = await call("POST", "/v1/replies", { mode: "prompt", text: "I love hiking" });
     assert.equal(withEmoji.body.replies[0].text, "ok but who hurt you 😂😂");
   });
@@ -846,9 +847,61 @@ describe("persona", () => {
     });
     assert.equal(r.status, 200);
     assert.equal(r.body.generationId, null);
-    assert.match(ai.calls.replies.at(-1).memory, /flirt: 3\/100/);
+    assert.match(ai.calls.replies.at(-1).memory, /Flirty \(3\/100\): all 5: friendly, no flirting/);
     assert.equal((await call("GET", "/v1/history")).body.items.length, 0);
     assert.equal((await call("GET", "/v1/me/persona")).body.persona.sliders.flirt, 55); // not saved
+  });
+
+  test("Sound like me off: the user's own messages aren't shown to the writer", async () => {
+    await call("PUT", "/v1/me", { styleExamples: ["ok but who hurt the geese"] });
+    await settle();
+    await call("POST", "/v1/replies", { mode: "prompt", text: "I love hiking" });
+    assert.match(ai.calls.replies.at(-1).memory, /who hurt the geese/);
+    assert.match(ai.calls.replies.at(-1).memory, /Sound like me is ON/);
+    await call("PUT", "/v1/me/persona", { persona: { toggles: { mimicMe: false } } });
+    await call("POST", "/v1/replies", { mode: "prompt", text: "I love hiking" });
+    assert.doesNotMatch(ai.calls.replies.at(-1).memory, /who hurt the geese/);
+    assert.match(ai.calls.replies.at(-1).memory, /Sound like me is OFF/);
+    // The rules come before everything else the writer reads.
+    assert.ok(ai.calls.replies.at(-1).memory.indexOf("Persona rules") < ai.calls.replies.at(-1).memory.indexOf("voice profile"));
+  });
+
+  test("the shown 5 match the sliders' counts, and length and emoji are fixed to fit", async () => {
+    const texts = [
+      "which taco spot wins", "who taught you that", "what got you into hiking", "how far was that trail",
+      "hiking is my whole personality too", "you clearly out-hike me", "bring snacks next time", "that view is unreal",
+      "i would get lost in five minutes and be found weeks later still looking for the car", "trail mix is a lifestyle",
+    ];
+    ai.replyTexts = texts;
+    ai.judgeReplies = async ({ texts: t }) => t.map(() => ({ score: 7, issue: "", traits: [] }));
+    ai.fixTexts = async ({ items }) => {
+      ai.calls.fix = [...(ai.calls.fix ?? []), items];
+      return items.map((x) => (x.fix.startsWith("add") ? `${x.text} 😅` : "lost in five minutes"));
+    };
+    await call("PUT", "/v1/me/persona", { persona: { sliders: { curiosity: 0, length: 0, emoji: 40, polish: 50 } } });
+    const r = await call("POST", "/v1/replies", { mode: "chat", text: "Them: just got back from a hike" });
+    const shown = r.body.replies.map((x) => x.text);
+    assert.equal(shown.length, 5);
+    assert.ok(shown.every((t) => !/^(which|who|what|how)\b/.test(t)), `no questions: ${shown.join(" | ")}`);
+    assert.ok(shown.every((t) => t.split(/\s+/).length <= 7), `1-5 words (rewritten if over): ${shown.join(" | ")}`);
+    assert.equal(shown.filter((t) => /😅/.test(t)).length, 2, "Emoji 40: 2 of the 5 carry one");
+    assert.ok(!shown.some((t) => /still looking for the car/.test(t)), "the long one is left out");
+    // When every candidate is too long, the shown ones are rewritten to the Length range.
+    ai.replyTexts = Array.from({ length: 10 }, (_, i) => `reply number ${i} is far too long for a one to five word setting`);
+    const long = await call("POST", "/v1/replies", { mode: "prompt", text: "I love hiking" });
+    assert.ok(ai.calls.fix.flat().some((x) => /make it 1-5 words/.test(x.fix)));
+    assert.ok(long.body.replies.some((x) => x.text === "lost in five minutes"));
+    delete ai.judgeReplies;
+    delete ai.fixTexts;
+    delete ai.replyTexts;
+  });
+
+  test("Polish 100: capitals and end punctuation are added in code", async () => {
+    ai.replyTexts = ["ok i think the whistle is the lie", "which one is it"];
+    await call("PUT", "/v1/me/persona", { persona: { sliders: { polish: 100 } } });
+    const r = await call("POST", "/v1/replies", { mode: "prompt", text: "Two truths and a lie" });
+    assert.deepEqual(r.body.replies.map((x) => x.text), ["Ok I think the whistle is the lie.", "Which one is it?"]);
+    delete ai.replyTexts;
   });
 
   test("auto-tune needs training data first, then suggests values", async () => {

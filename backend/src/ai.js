@@ -1,5 +1,5 @@
 import Anthropic from "@anthropic-ai/sdk";
-import { SLIDERS } from "./persona.js";
+import { SLIDERS, TRAITS } from "./persona.js";
 import { ABOUT_SYSTEM, AUTOTUNE_SYSTEM, EXTRACT_SYSTEM, JUDGE_SYSTEM, PROFILE_SYSTEM, REPLY_SYSTEM } from "./prompts.js";
 import { PROFILE_REVIEW_SCHEMA, PROFILE_REVIEW_SYSTEM } from "./profileReview.js";
 
@@ -34,6 +34,7 @@ const REPLY_SCHEMA = {
         reference: { type: "string", description: "If their answer names something niche (a sport, team, player or driver, a show, game, band, book, meme, place, a stat or in-joke), decode it: what it is, the field it's from, and one or two facts you're sure of (e.g. 'F1: Charles Leclerc takes a lot of pole positions but converts few into wins, unlike Max Verstappen'). Empty if nothing needs decoding." },
         her_humor: { type: "string", description: "The kind of humor they signal they like, from their prompts, how they write and what they say they're into: e.g. 'puns and dad jokes', 'dry and sarcastic', 'dark', 'goofy and silly', 'banter and roasting', 'wants someone who makes her laugh'. Empty if nothing signals it." },
         her_wants: { type: "string", description: "What they signal they want from whoever messages them (what would impress them): e.g. 'makes her laugh', 'confidence', 'a real plan', 'depth', 'adventure', 'shared nerdiness'. Empty if unclear." },
+        their_last: { type: "string", description: "In a chat, their last message copied word for word (all of it if they sent several in a row). Empty for a dating profile." },
         play: { type: "string", description: "The one insight all 5 replies build on: who is asking whom for what, and the clever or charming angle on it. E.g. 'She wants a plan and someone calm: act calm while obviously having a plan.' Decide this before writing anything." },
         side_topic: { type: "string", description: "The take the user could agree or disagree with, in THEIR exact words copied from their answer (the clause that states it, word for word, no rewording or summary), e.g. 'cereal is a soup', 'Church, but the 11am service because 9am is too early'. Empty when the prompt is a question for the user. In a chat, only when they state an opinion; otherwise empty." },
         sides: {
@@ -50,7 +51,7 @@ const REPLY_SCHEMA = {
           },
         },
       },
-      required: ["person", "hook", "visible_hooks", "kind", "stage", "questions", "needs", "reference", "her_humor", "her_wants", "play", "side_topic", "sides"],
+      required: ["person", "hook", "visible_hooks", "kind", "stage", "questions", "needs", "reference", "her_humor", "her_wants", "their_last", "play", "side_topic", "sides"],
       additionalProperties: false,
     },
     context: { type: "string", description: "Exactly 'Replying to: ' followed by the prompt and their answer (or their last message) copied word for word, and nothing else: no notes, no explanation (e.g. 'Replying to: A life goal of mine: visit every national park')." },
@@ -102,8 +103,9 @@ const JUDGE_SCHEMA = {
           n: { type: "integer", description: "The candidate's number." },
           issue: { type: "string", description: "The main problem in a few words, or empty if none." },
           score: { type: "integer", description: "1-10." },
+          traits: { type: "array", items: { type: "string", enum: TRAITS }, description: "Everything this candidate clearly does, from the list." },
         },
-        required: ["n", "issue", "score"],
+        required: ["n", "issue", "score", "traits"],
         additionalProperties: false,
       },
     },
@@ -317,7 +319,7 @@ export class ClaudeAI {
     const byN = new Map(out.scores.map((s) => [s.n, s]));
     return texts.map((_, i) => {
       const s = byN.get(i + 1);
-      return { score: s ? Math.max(1, Math.min(10, Math.round(s.score))) : 5, issue: s?.issue ?? "" };
+      return { score: s ? Math.max(1, Math.min(10, Math.round(s.score))) : 5, issue: s?.issue ?? "", traits: (s?.traits ?? []).filter((t) => TRAITS.includes(t)) };
     });
   }
 
@@ -328,6 +330,16 @@ export class ClaudeAI {
       texts,
       plus,
       instruction: `Rewrite each of these messages so it doesn't use any of these phrases: ${phrases.map((p) => `"${p}"`).join(", ")}. Keep the same idea, length, voice and punctuation; change only what's needed.`,
+    });
+  }
+
+  /** Fixes each reply as its own note says (e.g. "make it 1-5 words", "add one emoji that fits"), same order back. */
+  async fixTexts({ memory, items, plus = false }) {
+    return this.rewriteTexts({
+      memory,
+      plus,
+      texts: items.map((x) => `${x.text}\n   Fix: ${x.fix}`),
+      instruction: "Fix each message as its \"Fix\" note says and change nothing else: keep its idea, its voice and any question. Return only the fixed messages, without the notes.",
     });
   }
 

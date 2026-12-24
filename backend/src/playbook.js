@@ -18,12 +18,12 @@ const HINGE_PROMPTS = [
   `What the data says: ${hinge.research.join(" ")}`,
 ].join("\n");
 
-export const TEXTING_PLAYBOOK = `# Texting playbook (how good texters think; always filtered through the user's own voice)
+export const TEXTING_PLAYBOOK = `# Texting playbook (how good texters think; the user's persona rules come first)
 
 ## Read the other person first
 - Interest signals: long replies, questions back, matching or rising energy, quick replies, emoji, callbacks to earlier messages. When you see them, it's fine to be a bit bolder or move toward a plan.
 - Low interest or a dry texter: one-word answers, no questions back, slow replies. Give one easy, fun hook (a this-or-that, a playful challenge, a light observation). Don't over-invest, write paragraphs, or chase.
-- Match their energy and length. If they write one line, don't send four.
+- Match their energy and length when the user has "Mirror their energy" on (the persona rules set the length). Either way, if they write one line, don't send four.
 - If they asked something, answer it before asking anything back.
 
 ## Humor that works in text

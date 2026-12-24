@@ -4,7 +4,7 @@ import { AIError } from "./ai.js";
 import { PROFILE_RULES, SIGNAL_KINDS } from "./db.js";
 import { randomUUID } from "node:crypto";
 import { ImportError, parseExport, summarizeSenders } from "./importers.js";
-import { DEFAULT_PERSONA, GOALS, SLIDERS, TOGGLES, enforcePersona, personaPhrases, renderPersona, sanitizePersona } from "./persona.js";
+import { DEFAULT_PERSONA, GOALS, SLIDERS, TOGGLES, avoidPhrases, describePersona, enforcePersona, personaPhrases, personaTargets, renderPersona, sanitizePersona, stripEmoji } from "./persona.js";
 import { inspiration, related, renderInspiration } from "./corpus.js";
 import { HINGE_CHAR_LIMIT } from "./playbook.js";
 import { choose, describeTaste, emptyTaste, learn, learnRedo } from "./rank.js";
@@ -13,6 +13,21 @@ import { MAX_PROFILE_SCREENSHOTS, normalizeReview, overLimit, renderReviewReques
 import { OPENERS, STOCK_PHRASES, renderChoices, openerUsage, overusedPhrases, phrasesIn, pivotOpener, renderOpenerUsage, renderAutoTuneEvidence, renderMemory, renderProfileEvidence, renderReplyRequest, renderSent } from "./prompts.js";
 
 const MODES = ["auto", "prompt", "chat", "draft"];
+/** The keyboard's length meter as word ranges (the same as LENGTHS in prompts.js). */
+const KEYBOARD_LENGTHS = { phrase: [1, 5], short: [5, 12], medium: [12, 25], long: [25, 50] };
+const EMOJI = /\p{Extended_Pictographic}/u;
+const wordsIn = (t) => (typeof t === "string" ? t.trim().split(/\s+/).filter(Boolean).length : 0);
+/** Their last message in pasted chat text ("Them: ..." lines at the end, after the user's last "Me:"). */
+function lastFromThem(text) {
+  const lines = String(text ?? "").split("\n").map((l) => l.trim()).filter(Boolean);
+  const out = [];
+  for (let i = lines.length - 1; i >= 0; i--) {
+    const m = /^them:\s*(.*)$/i.exec(lines[i]);
+    if (m) out.unshift(m[1]);
+    else if (out.length || /^me:/i.test(lines[i])) break;
+  }
+  return out.join(" ");
+}
 const IMAGE_TYPES = ["image/jpeg", "image/png", "image/webp", "image/gif"];
 const MAX_IMAGE_B64 = 7_000_000; // ~5 MB
 const USER_ID = /^[A-Za-z0-9-]{8,64}$/;
@@ -217,7 +232,8 @@ export function createApp({ store, ai, appToken, log = console, hourlyLimit = HO
       if (!image && !text?.trim()) return res.status(400).json({ error: "Send an image or text." });
       if (!ai.readScreen) return res.status(501).json({ error: "Quick read isn't available on this server." });
       const persona = sanitizePersona(store.getPersona(req.userId));
-      const memory = [renderMemory(store.getUser(req.userId), store.bestExamples(req.userId, 25, { ownWordsOnly: true })), renderPersona(persona), renderChoices(store.getChoices(req.userId))].filter(Boolean).join("\n\n");
+      const mimic = persona.toggles.mimicMe;
+      const memory = [renderPersona(persona), renderMemory(store.getUser(req.userId), store.bestExamples(req.userId, 25, { ownWordsOnly: true }), { mimic }), renderChoices(store.getChoices(req.userId))].filter(Boolean).join("\n\n");
       const requestText =
         renderReplyRequest({ mode: b.mode, tone: "me", text, hasImage: !!image, current: !!image, hook }) +
         "\n\nFor now only read: fill in read and context. The replies are written in a second step, after the user picks how to reply.";
@@ -264,7 +280,9 @@ export function createApp({ store, ai, appToken, log = console, hourlyLimit = HO
       const openers = openerUsage(ownAll);
       // The replies they sent lately: what they go for, now that sending is the main thing they mark.
       const sentLately = store.listExamples(req.userId, "picked").slice(-SENT_SHOWN).reverse();
-      const memory = [renderMemory(user, best), renderSent(sentLately), renderOpenerUsage(openers), renderPersona(persona), renderChoices(store.getChoices(req.userId))].filter(Boolean).join("\n\n");
+      // The persona rules come first and win; "Sound like me" off leaves out the user's own messages and habits.
+      const mimic = persona.toggles.mimicMe;
+      const memory = [renderPersona(persona), renderMemory(user, best, { mimic }), mimic ? renderSent(sentLately) : "", mimic ? renderOpenerUsage(openers) : "", renderChoices(store.getChoices(req.userId))].filter(Boolean).join("\n\n");
       // Remember how the user chose to tackle this one: the side they picked, or their own typed take.
       const TAKE = "Reply the way the user wants to tackle it: ";
       const take = instruction?.startsWith(TAKE) ? instruction.slice(TAKE.length).replace(/\. All 5 messages follow this\.$/, "").trim() : null;
@@ -274,7 +292,7 @@ export function createApp({ store, ai, appToken, log = console, hourlyLimit = HO
       // The user's own messages most related to this one (beyond the 25 always shown), so wording follows how they talk about it.
       const shown = new Set(best.map((e) => e.text));
       const own = store.listExamples(req.userId).filter((e) => !AI_WRITTEN.has(e.source) && !shown.has(e.text)).map((e) => e.text);
-      const ownRelated = related([text, draft].filter(Boolean).join("\n"), own, 8);
+      const ownRelated = mimic ? related([text, draft].filter(Boolean).join("\n"), own, 8) : [];
       // Catchphrases Rizzio keeps writing that the user never says ("that's a bold pick"): steer away from them.
       const overused = overusedPhrases(store.history(req.userId, 20).map((g) => g.replies.map((r) => r.text)), [...own, ...shown]);
       // The user's saved lines (their proven openers), offered word for word when one fits.
@@ -308,7 +326,11 @@ export function createApp({ store, ai, appToken, log = console, hourlyLimit = HO
         const p = firstComment && r.form !== "saved_line" ? pivotOpener(r.text, { take: theirTake }) : null;
         return p ? [p] : [];
       };
-      const banned = [...STOCK_PHRASES, ...personaPhrases(persona), ...overused, ...openers.never].filter((p) => phrasesIn(ownText, [p]).length === 0);
+      // "Never mention" topics are caught in code too, even ones the user has said themselves.
+      const banned = [...new Set([...[...STOCK_PHRASES, ...personaPhrases(persona), ...overused, ...(mimic ? openers.never : [])].filter((p) => phrasesIn(ownText, [p]).length === 0), ...avoidPhrases(persona)])];
+      // What the 5 shown replies should look like: the word range and how many ask, joke, flirt... (the sliders).
+      const theirWords = wordsIn(raw.read?.their_last) || (b.mode === "chat" || b.mode === "auto" ? wordsIn(lastFromThem(text)) : 0);
+      const targets = personaTargets(persona, { firstComment, stage: raw.read?.stage, theirWords, length: KEYBOARD_LENGTHS[length] ?? null });
       // Write many, show the best: a judge scores every candidate (misread, generic, invented facts, not the user),
       // stock phrases cost points, and the user's learned taste nudges the order. Weak ones are dropped.
       let scores = null;
@@ -327,7 +349,7 @@ export function createApp({ store, ai, appToken, log = console, hourlyLimit = HO
       const candidateFlags = candidates.map((r) => [...phrasesIn(r.text, banned), ...pivot(r)]);
       const taste = store.getTaste(req.userId);
       const wantJoke = Boolean(raw.read?.her_humor?.trim());
-      raw.replies = choose(candidates, { scores, flags: candidateFlags, taste, wantJoke });
+      raw.replies = choose(candidates, { scores, flags: candidateFlags, taste, wantJoke, targets });
       // Instant side answers at no extra cost: the candidates already cover every option, tagged with it.
       // For each option with 3+ clean ones, the judge's best are kept as their own set, ready for when the user taps it.
       const bySide = {};
@@ -338,7 +360,7 @@ export function createApp({ store, ai, appToken, log = console, hourlyLimit = HO
             .map((_, i) => i)
             .filter((i) => candidates[i].option === o.label && !candidateFlags[i].length && (!firstComment || candidates[i].text.length <= HINGE_CHAR_LIMIT));
           if (idx.length < 3) continue;
-          const replies = enforcePersona(persona, choose(idx.map((i) => candidates[i]), { scores: idx.map((i) => scores[i]), taste, wantJoke }));
+          const replies = enforcePersona(persona, choose(idx.map((i) => candidates[i]), { scores: idx.map((i) => scores[i]), taste, wantJoke, targets }));
           bySide[o.label] = { generationId: preview ? null : store.saveGeneration(req.userId, { mode: b.mode, tone, context: raw.context, replies }, { hidden: true }), replies };
         }
       }
@@ -350,14 +372,51 @@ export function createApp({ store, ai, appToken, log = console, hourlyLimit = HO
         for (const i of withIt.slice(2)) flagged[i].push(o);
       }
       const bad = flagged.map((found, i) => [i, [...new Set(found)]]).filter(([, found]) => found.length);
-      if (bad.length && ai.rewriteWithout) {
+      const rewriteStock = async () => {
+        if (!bad.length || !ai.rewriteWithout) return;
         try {
           const fixed = await ai.rewriteWithout({ plus, memory, texts: bad.map(([i]) => raw.replies[i].text), phrases: [...new Set(bad.flatMap(([, f]) => f))] });
           bad.forEach(([i], k) => { if (typeof fixed[k] === "string" && fixed[k].trim()) raw.replies[i] = { ...raw.replies[i], text: fixed[k].trim() }; });
         } catch (err) {
           log.error?.(`rewrite without stock phrases failed: ${err.message}`); // keep the originals
         }
+      };
+      // Persona fixes the picking couldn't make: a reply outside the Length range is rewritten to fit,
+      // a profile comment over Hinge's 150 characters is shortened, and replies get emoji added (or removed)
+      // until as many carry one as the Emoji slider says. Saved lines are the user's own words: never touched.
+      const [lo, hi] = targets.words;
+      const lengthFix = (r) => {
+        const w = wordsIn(r.text);
+        if (w < lo - 1 || w > hi + 1) return `make it ${lo}-${hi} words (it has ${w})${firstComment ? ", under 150 characters" : ""}`;
+        if (firstComment && r.text.length > HINGE_CHAR_LIMIT) return "shorten it to under 150 characters";
+        return null;
+      };
+      const fixes = raw.replies.map((r) => (r.form === "saved_line" ? [] : [lengthFix(r)].filter(Boolean)));
+      const withEmoji = raw.replies.map((r) => EMOJI.test(r.text));
+      let emojiShort = targets.emoji - withEmoji.filter(Boolean).length;
+      for (let i = raw.replies.length - 1; i >= 0 && emojiShort < 0; i--) {
+        if (withEmoji[i] && raw.replies[i].form !== "saved_line") { raw.replies[i] = { ...raw.replies[i], text: stripEmoji(raw.replies[i].text) }; emojiShort++; }
       }
+      for (let i = 0; i < raw.replies.length && emojiShort > 0; i++) {
+        if (!withEmoji[i] && raw.replies[i].form !== "saved_line") { fixes[i].push("add one or two emoji that fit"); emojiShort--; }
+      }
+      const runFixes = async (list) => {
+        if (!list.length || !ai.fixTexts) return;
+        try {
+          const fixed = await ai.fixTexts({ plus, memory, items: list.map(([i, f]) => ({ text: raw.replies[i].text, fix: f.join("; ") })) });
+          list.forEach(([i], k) => { if (typeof fixed[k] === "string" && fixed[k].trim()) raw.replies[i] = { ...raw.replies[i], text: fixed[k].trim() }; });
+        } catch (err) {
+          log.error?.(`persona fixes failed: ${err.message}`); // keep the originals
+        }
+      };
+      // The two rewrites run side by side; a reply that needs both gets its persona fix after the stock-phrase one.
+      const badSet = new Set(bad.map(([i]) => i));
+      await Promise.all([rewriteStock(), runFixes(fixes.map((f, i) => [i, f]).filter(([i, f]) => f.length && !badSet.has(i)))]);
+      await runFixes(
+        [...badSet]
+          .map((i) => [i, [lengthFix(raw.replies[i]), ...fixes[i].filter((f) => f.startsWith("add "))].filter(Boolean)])
+          .filter(([i, f]) => f.length && raw.replies[i].form !== "saved_line"),
+      );
       // Hinge comments are capped at 150 characters: shorten any profile comment that's over.
       const tooLong = firstComment ? raw.replies.map((r, i) => [i, r.text]).filter(([, t]) => t.length > HINGE_CHAR_LIMIT) : [];
       if (tooLong.length && ai.rewriteTexts) {
@@ -602,7 +661,7 @@ export function createApp({ store, ai, appToken, log = console, hourlyLimit = HO
       const user = store.getUser(req.userId);
       const persona = sanitizePersona(store.getPersona(req.userId));
       // Their voice, About you, voice guide and persona: the prompt rewrites must sound like them and stay true.
-      const memory = [renderMemory(user, store.bestExamples(req.userId, 25, { ownWordsOnly: true })), renderPersona(persona)].filter(Boolean).join("\n\n");
+      const memory = [renderMemory(user, store.bestExamples(req.userId, 25, { ownWordsOnly: true }), { mimic: persona.toggles.mimicMe }), describePersona(persona)].filter(Boolean).join("\n\n");
       const previous = b.fresh ? null : store.getProfileReview(req.userId);
       const requestText = renderReviewRequest({ goal: b.goal, context: str(b.context, 600), answers: str(b.answers, 2000), previous, screenshots: images.length });
       const review = normalizeReview(await ai.reviewProfile({ memory, requestText, images, plus }));
