@@ -13,7 +13,7 @@ struct Persona: Codable, Equatable {
 
     static let `default` = Persona(
         sliders: Dictionary(uniqueKeysWithValues: SliderSpec.all.map { ($0.key, $0.defaultValue) }),
-        toggles: ["lowercase": false, "noEmoji": false, "noPhotos": false, "noPickupLines": true, "mirrorEnergy": true, "useMyInterests": true, "noDoubleText": true],
+        toggles: ["lowercase": false, "noEmoji": false, "noPhotos": false, "noPickupLines": true, "mirrorEnergy": true, "useMyInterests": true, "noDoubleText": true, "mimicMe": true],
         goal: "match",
         avoid: "",
         notes: ""
@@ -56,7 +56,8 @@ struct Persona: Codable, Equatable {
     }
 
     func value(_ key: String) -> Double { sliders[key] ?? SliderSpec.byKey[key]?.defaultValue ?? 50 }
-    func isOn(_ key: String) -> Bool { toggles[key] ?? false }
+    /// A switch saved before it existed reads as its default ("Sound like me" starts on).
+    func isOn(_ key: String) -> Bool { toggles[key] ?? Persona.default.toggles[key] ?? false }
 }
 
 struct SliderSpec: Identifiable {
@@ -100,6 +101,7 @@ struct ToggleSpec: Identifiable {
     var id: String { key }
 
     static let all: [ToggleSpec] = [
+        .init(key: "mimicMe", title: "Sound like me", subtitle: "copy my wording and slang from my texts; the sliders still win"),
         .init(key: "lowercase", title: "all lowercase", subtitle: "texts like this, no capitals"),
         .init(key: "noPickupLines", title: "No pickup lines", subtitle: "skip the canned, cheesy stuff"),
         .init(key: "mirrorEnergy", title: "Mirror their energy", subtitle: "match how much they put in"),
@@ -152,19 +154,131 @@ struct AutoTuneResult: Decodable {
     let lowercase: Bool
 }
 
+// MARK: - Settings as rules (the same as backend/src/persona.js)
+
 extension Persona {
-    /// Applies the hard rules (No emoji, all lowercase) to finished replies, whichever AI wrote them.
+    /// How many of the 5 replies show a trait at slider value v: 0-19 → 0, 20-39 → 1 … 100 → 5.
+    static func outOfFive(_ v: Double) -> Int { max(0, min(5, Int(v / 20))) }
+
+    /// Words per reply for the Length slider: 0 → 1-5, 35 → 9-14, 100 → 23-32.
+    static func wordRange(_ v: Double) -> ClosedRange<Int> {
+        let lo = max(1, Int((1 + v * 0.22).rounded())), hi = Int((5 + v * 0.27).rounded())
+        return lo...max(lo, hi)
+    }
+
+    /// Suggests meeting up: 0-39 → none, 40-59 → 1 … 100 → 4 of the 5 (in a chat).
+    static func paceCount(_ v: Double) -> Int { max(0, min(4, Int((v - 20) / 20))) }
+
+    func count(_ key: String) -> Int { Persona.outOfFive(value(key)) }
+
+    /// "2 of 5: …; the other 3: …".
+    private static func few(_ n: Int, _ what: String, _ rest: String) -> String {
+        n == 0 ? "all 5: \(rest)" : n == 5 ? "all 5: \(what)" : "exactly \(n) of the 5: \(what); the other \(5 - n): \(rest)"
+    }
+
+    static func polishRule(_ v: Double) -> String {
+        if v <= 10 { return "all lowercase, no full stop at the end, relaxed grammar and texting shorthand" }
+        if v <= 35 { return "casual texting: lowercase first letter, no full stop at the end" }
+        if v < 65 { return "normal casual texting" }
+        if v < 90 { return "tidy: capital first letter, capital I, end with a full stop or question mark" }
+        return "polished: full sentences, correct grammar and punctuation, no slang"
+    }
+
+    /// The settings as rules for the on-phone model; they override the user's own texting habits.
+    func rulesText(firstComment: Bool, theirWords: Int = 0) -> String {
+        var words = Persona.wordRange(value("length"))
+        if isOn("mirrorEnergy") && !firstComment && theirWords > 0 {
+            let t = (Double(words.lowerBound + words.upperBound) / 2 + Double(theirWords)) / 2
+            let half = max(2, Int((t * 0.3).rounded()))
+            words = max(1, Int((t - Double(half)).rounded()))...max(3, Int((t + Double(half)).rounded()))
+        }
+        if firstComment { words = min(words.lowerBound, 20)...min(words.upperBound, 26) }
+        var asksOut = Persona.paceCount(value("pace"))
+        if firstComment { asksOut /= 2 }
+        var questions = count("curiosity"), flirty = count("flirt"), cheeky = count("spice")
+        if goal == "date" { asksOut = max(asksOut, firstComment ? 1 : 2) }
+        if goal == "keepGoing" { asksOut = 0; questions = max(questions, 3) }
+        if goal == "friend" { asksOut = 0; flirty = 0; cheeky = 0 }
+        let jokes = count("humor"), deadpan = Int((Double(jokes) * value("humorStyle") / 100).rounded())
+        let emoji = isOn("noEmoji") ? 0 : count("emoji")
+        var lines: [String] = [
+            "Every message is \(words.lowerBound)-\(words.upperBound) words.",
+            "Emoji: " + Persona.few(emoji, "one or two emoji", "no emoji") + ".",
+            "Capitals and punctuation: " + Persona.polishRule(value("polish")) + ".",
+            "Questions: " + Persona.few(questions, "ask them something", "statements that ask nothing") + " (always answer what they asked).",
+            "Flirty: " + Persona.few(flirty, "a flirty edge", "friendly, no flirting") + ".",
+            "Humor: " + Persona.few(jokes, "a joke", "sincere") + (jokes > 0 ? " (\(deadpan) dry, \(jokes - deadpan) goofy)." : "."),
+            "Bold: " + Persona.few(count("boldness"), "a bold take or a dare", "easygoing") + ".",
+            "Teasing: " + Persona.few(count("tease"), "a playful tease", "supportive, no teasing") + ".",
+            "Warmth: " + Persona.few(count("warmth"), "warm and affectionate", "cool and unbothered") + ".",
+            "Spice: " + Persona.few(cheeky, "cheeky innuendo, never explicit", "strictly PG") + ".",
+            "Asking out: " + Persona.few(asksOut, "suggest a specific plan to meet", "no hints at meeting up") + ".",
+        ]
+        if goal == "number" && !firstComment { lines.append("Exactly 2 of the 5 casually ask for their number or Instagram.") }
+        if isOn("noPhotos") { lines.append("Never mention their photos or how they look.") }
+        if isOn("useMyInterests") { lines.append("At least 1 of the 5 works in one of the user's own interests.") }
+        else { lines.append("Don't bring up the user's own hobbies or life details.") }
+        if isOn("noPickupLines") { lines.append("No canned pickup lines.") }
+        if isOn("noDoubleText") { lines.append("Never needy or chasing.") }
+        if !avoid.trimmingCharacters(in: .whitespaces).isEmpty { lines.append("Never bring up: \(avoid).") }
+        if !notes.trimmingCharacters(in: .whitespaces).isEmpty { lines.append("The user's own instructions: \(notes)") }
+        return lines.map { "- " + $0 }.joined(separator: "\n")
+    }
+
+    /// Applies the hard rules (emoji, capitals and punctuation, all lowercase) to finished replies, whichever AI wrote them.
     func enforce(_ replies: [Reply]) -> [Reply] {
         replies.compactMap { reply in
             var text = reply.text
-            if isOn("noEmoji") { text = text.withoutEmoji }
+            if isOn("noEmoji") || value("emoji") < 20 { text = text.withoutEmoji }
+            text = text.polished(value("polish"))
             if isOn("lowercase") { text = text.lowercased() }
             return text.isEmpty ? nil : Reply(text: text, angle: reply.angle)
         }
     }
 }
 
+extension SliderSpec {
+    /// What the slider does at this value, in a few words, shown under it.
+    func rule(at v: Double) -> String {
+        let n = Persona.outOfFive(v)
+        let of5 = n == 0 ? "None of the 5 replies" : n == 5 ? "All 5 replies" : "\(n) of 5 replies"
+        switch key {
+        case "length": let r = Persona.wordRange(v); return "\(r.lowerBound)-\(r.upperBound) words per reply"
+        case "emoji": return n == 0 ? "No emoji" : "\(of5) get an emoji"
+        case "polish": return Persona.polishRule(v).prefix(1).uppercased() + Persona.polishRule(v).dropFirst()
+        case "curiosity": return "\(of5) ask a question"
+        case "flirt": return "\(of5) flirt"
+        case "humor": return "\(of5) are jokes"
+        case "humorStyle": return v >= 50 ? "Jokes lean dry and deadpan" : "Jokes lean goofy"
+        case "boldness": return "\(of5) are bold"
+        case "tease": return "\(of5) tease them"
+        case "warmth": return "\(of5) are warm"
+        case "spice": return n == 0 ? "Strictly PG" : "\(of5) are cheeky"
+        case "pace": let p = Persona.paceCount(v); return p == 0 ? "Never asks them out" : "In a chat, \(p) of 5 ask them out"
+        default: return ""
+        }
+    }
+}
+
 extension String {
+    /// Capitals and end punctuation for the Polish slider (the same rules as the server).
+    func polished(_ level: Double) -> String {
+        var t = trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !t.isEmpty else { return t }
+        let dropStop = { (s: String) -> String in s.hasSuffix(".") && !s.hasSuffix("..") ? String(s.dropLast()) : s }
+        if level <= 10 { return dropStop(t.lowercased()) }
+        if level <= 35 { return dropStop(t) } // the model is told to start lowercase; code only drops the full stop
+        if level < 65 { return t }
+        t = t.prefix(1).uppercased() + t.dropFirst()
+        t = t.replacingOccurrences(of: "(^|[^\\w'’])i(?=$|[\\s'’,.!?])", with: "$1I", options: .regularExpression)
+        let asks = t.contains("?") || t.range(of: "^(what|which|who|how|why|where|when|is|are|do|does|did|have|would|could|can|will)\\b", options: [.regularExpression, .caseInsensitive]) != nil
+        if let last = t.unicodeScalars.last, !".!?…)\"'”".unicodeScalars.contains(last), !last.properties.isEmoji || last.value < 0x238C {
+            t += asks ? "?" : "."
+        }
+        return t
+    }
+
+
     /// The text with emoji (including skin tones, flags and joined emoji) removed and spacing tidied.
     var withoutEmoji: String {
         let kept = unicodeScalars.filter { scalar in

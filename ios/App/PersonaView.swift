@@ -8,6 +8,9 @@ struct PersonaView: View {
     @State private var isSaving = false
     @State private var errorMessage: String?
     @State private var showAutoTune = false
+    /// Set while Test drive is open, so going there doesn't count as leaving the screen.
+    @State private var inTestDrive = false
+    @Environment(\.scenePhase) private var scenePhase
 
     private var hasChanges: Bool { persona != saved }
 
@@ -141,8 +144,9 @@ struct PersonaView: View {
                     } label: {
                         Label("Test drive these settings", systemImage: "bubble.left.and.bubble.right")
                     }
+                    .simultaneousGesture(TapGesture().onEnded { inTestDrive = true })
                 } footer: {
-                    Text("See sample replies with your current settings before you save.")
+                    Text("See sample replies with your current settings before you save. Changes also save when you leave this screen.")
                 }
 
                 Section {
@@ -162,6 +166,16 @@ struct PersonaView: View {
                 }
             }
             .task { await load() }
+            .onAppear { inTestDrive = false }
+            // Leaving without tapping Save keeps your changes: they save on the way out (and if you switch apps).
+            .onDisappear {
+                guard hasChanges, !inTestDrive else { return }
+                let toSave = persona
+                Task { try? await RizzAPI.savePersona(toSave) }
+            }
+            .onChange(of: scenePhase) { phase in
+                if phase == .background, hasChanges, !isSaving { Task { await save() } }
+            }
             .sheet(isPresented: $showAutoTune) {
                 AutoTuneSheet(persona: $persona)
             }
@@ -245,6 +259,11 @@ struct PersonaSlider: View {
             }
             .font(.caption2)
             .foregroundStyle(Theme.muted)
+            // What this value does to the 5 replies, e.g. "2 of 5 replies flirt" or "1-5 words per reply".
+            Text(spec.rule(at: value))
+                .font(.caption)
+                .foregroundStyle(Theme.ink.opacity(0.8))
+                .accessibilityIdentifier("rule.\(spec.key)")
         }
         .padding(.vertical, 6)
     }

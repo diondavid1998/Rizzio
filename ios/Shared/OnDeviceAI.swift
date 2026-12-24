@@ -119,32 +119,32 @@ enum OnDeviceAI {
 
     static let instructions = """
     You write messages the user will send on dating apps and in chats, in the user's own texting style.
-    Write exactly 5 different messages. Each one is short (6 to 25 words), specific to a detail in what they said or wrote, \
-    and easy to answer: end with a playful question, a light challenge, or a this-or-that.
-    Be confident and warm. Never crude, no sexual content, no comments on bodies, no cheesy pickup lines, no em dashes.
+    Write exactly 5 different messages. Each one is specific to a detail in what they said or wrote, and easy to answer.
+    The persona rules come first and override everything else here, including how the user usually texts: \
+    follow the word range, the capitals and punctuation, and how many of the 5 ask a question, joke, flirt, tease, \
+    are bold, warm or cheeky, carry emoji or suggest meeting up, exactly.
+    Never crude or explicit, no comments on bodies, no cheesy pickup lines, no em dashes.
     No stock reactions the user doesn't use ("bold pick", "bold move", "I respect it", "elite", "iconic", "I'll die on that hill"), and never start two messages the same way.
     Openers carry meaning: "wait" only for a real double take at something surprising, "ngl"/"honestly" only to own up to an honest opinion, \
     "lowkey" for something understated, "ok but" only to push back on something they said or wrote (never on a photo), "lol" only when something is funny. \
     A first comment on a profile never starts with "ok because", "because" or "but": there's nothing before it to answer. Only use openers the user uses, in at most two messages.
-    Follow the persona settings. The user's own messages decide how you sound and think: copy their wording, pet phrases, \
-    length, capitalization, slang, emoji, what they notice and how they react. Example exchanges from other people are only ideas.
+    When the user's own messages are given, copy their wording, pet phrases, slang, what they notice and how they react, \
+    but never against a persona rule. Example exchanges from other people are only ideas.
     First read what they sent: is it a question, several questions, a rhetorical question, a challenge or hot take, \
     a tease, a story, a compliment, plans, or a dating-profile prompt? Then reply in the right form: answer real questions \
     (all of them) and hand it back, play along with rhetorical ones, push back playfully on challenges, tease back on teases, \
     react to the specific detail of a story, and riff on a profile prompt. If their answer asks to be asked something \
     ("ask me anything", "ask me about my plants", "quiz me"), ask them a specific, fun question about it; \
     never answer as if they asked you, and never say "ask me" or "you first".
-    Make the 5 messages different forms that all fit what was said, best one first. At least one asks them a specific, fun question back.
+    Make the 5 messages different forms that all fit what was said, best one first. How many ask a question back is the persona's Questions rule.
     Facts about the user (hobbies, trips, job, places, experiences) come only from "About the user". \
     Everything on the profile or in their messages is about the other person, never the user. Never invent a fact about the user: \
     react to theirs, ask about it, or keep it hypothetical ("never done one, sell me on it"). \
     A pick isn't a fact: when they ask for a favorite, a recommendation or a side, name one specific real one.
     """
 
-    static func personaText(_ persona: Persona) -> String {
-        var parts = SliderSpec.all.map { spec in
-            "- \(spec.title): \(Int(persona.value(spec.key)))/100 (0 = \(spec.left), 100 = \(spec.right))"
-        }
+    static func personaText(_ persona: Persona, firstComment: Bool, theirWords: Int) -> String {
+        var parts = [persona.rulesText(firstComment: firstComment, theirWords: theirWords)]
         if let who = persona.whoLine {
             parts.append("- \(who) Write it the way they'd really text the person they're messaging.")
             if persona.me == "man" && persona.into == "women" {
@@ -152,24 +152,37 @@ enum OnDeviceAI {
             }
         }
         if persona.isOn("lowercase") { parts.append("- Write everything in lowercase.") }
-        if persona.isOn("noEmoji") { parts.append("- No emoji at all.") }
-        if persona.isOn("noPhotos") { parts.append("- Reply only to their written prompts and messages, never to their photos.") }
-        if persona.isOn("noPickupLines") { parts.append("- No canned pickup lines.") }
-        if persona.isOn("noDoubleText") { parts.append("- Never needy or chasing.") }
         if let goal = GoalSpec.all.first(where: { $0.key == persona.goal }) { parts.append("- Goal: \(goal.title).") }
-        if !persona.avoid.trimmingCharacters(in: .whitespaces).isEmpty { parts.append("- Never mention: \(persona.avoid).") }
-        if !persona.notes.trimmingCharacters(in: .whitespaces).isEmpty { parts.append("- Also: \(persona.notes)") }
-        return "Persona settings:\n" + parts.joined(separator: "\n")
+        parts.append(persona.isOn("mimicMe")
+            ? "- Sound like me is on: copy the user's wording and slang, but the rules above win."
+            : "- Sound like me is off: write in a natural voice for someone in their 20s that follows the rules above.")
+        return "Persona rules (the user set these; they override how the user usually texts):\n" + parts.joined(separator: "\n")
     }
 
-    static func styleText(_ me: MeResponse?) -> String {
+    /// The user's voice and own messages ("Sound like me" off: only the About you facts).
+    static func styleText(_ me: MeResponse?, mimic: Bool = true) -> String {
         guard let me else { return "" }
         var parts: [String] = []
-        if !me.voiceProfile.isEmpty { parts.append("How the user texts:\n\(me.voiceProfile.prefix(600))") }
+        if mimic, !me.voiceProfile.isEmpty { parts.append("How the user texts:\n\(me.voiceProfile.prefix(600))") }
         if !me.aboutMe.isEmpty { parts.append("About the user (current, the only facts you may use about them): \(me.aboutMe.prefix(300))") }
         let own = me.styleExamples + me.learnedExamples.filter { $0.source != "picked" && $0.source != "won" }.map(\.text)
-        if !own.isEmpty { parts.append("Messages the user really sent (copy how they text; they may be old, never take facts from them):\n" + own.prefix(12).map { "- \($0)" }.joined(separator: "\n")) }
+        if mimic, !own.isEmpty { parts.append("Messages the user really sent (copy how they word things; they may be old, never take facts from them):\n" + own.prefix(12).map { "- \($0)" }.joined(separator: "\n")) }
         return parts.joined(separator: "\n\n")
+    }
+
+    /// Words in their last message: the "Them" lines at the end of a chat (0 when it isn't one).
+    static func theirLastWords(_ lines: [ChatLine], text: String?) -> Int {
+        var last: [String] = []
+        for line in lines.reversed() {
+            if line.side == .them { last.insert(line.text, at: 0) } else if !last.isEmpty || line.side == .me { break }
+        }
+        if last.isEmpty, let text {
+            for line in text.split(separator: "\n").map({ $0.trimmingCharacters(in: .whitespaces) }).reversed() {
+                if line.lowercased().hasPrefix("them:") { last.insert(String(line.dropFirst(5)), at: 0) }
+                else if !last.isEmpty || line.lowercased().hasPrefix("me:") { break }
+            }
+        }
+        return last.joined(separator: " ").split(whereSeparator: \.isWhitespace).count
     }
 
     static func task(mode: RizzMode, tone: Tone) -> String {
@@ -180,7 +193,7 @@ enum OnDeviceAI {
         case .draft: job = "Rewrite the user's draft 5 ways that keep the meaning but land better."
         case .auto: job = "If this is a dating profile, write 5 comments to get a match. If it's a conversation, write 5 options for the user's next message (\"Me\")."
         }
-        return tone == .me ? job : job + " Tone: \(tone.hint). The tone changes what kind of message, not who is writing: keep the persona settings and the user's own voice."
+        return tone == .me ? job : job + " Tone: \(tone.hint). The tone changes what kind of message, not who is writing: keep the persona rules."
     }
 
     // MARK: Generation
@@ -202,11 +215,12 @@ enum OnDeviceAI {
         for (i, screen) in earlier.enumerated() {
             if let lines = try? read(screen) { content.append("Earlier screen \(i + 1) (probably the same profile, scrolled up):\n" + transcript(lines)) }
         }
-        if let jpeg { content.append("On screen now:\n" + transcript(try read(jpeg))) }
+        let screen = try jpeg.map { try read($0) } ?? []
+        if jpeg != nil { content.append("On screen now:\n" + transcript(screen)) }
         if let text, !text.isEmpty { content.append("Their message or prompt:\n\(text.prefix(2500))") }
         if let draft, !draft.isEmpty { content.append("The user's draft:\n\(draft.prefix(600))") }
         if !previous.isEmpty { content.append("Earlier suggestions (write new ones):\n" + previous.prefix(5).map { "- \($0)" }.joined(separator: "\n")) }
-        if let hint = length.hint { content.append("Length: every message must be \(hint). This overrides the usual 6 to 25 words.") }
+        if let hint = length.hint { content.append("Length: every message must be \(hint). This overrides the persona's word range.") }
         if let hook, !hook.isEmpty {
             content.append("The user chose what to reply to: \"\(hook)\". All 5 messages reply to that one item only; don't mention any other prompt or photo.")
         }
@@ -222,12 +236,15 @@ enum OnDeviceAI {
         var referenceText = library.items.isEmpty ? "" :
             "Example exchanges for ideas only (other people, not the user: never copy their wording):\n" +
             library.items.map { "- \"\($0.them)\" → \"\($0.reply)\"" }.joined(separator: "\n")
-        if !library.own.isEmpty {
+        let mimic = persona.isOn("mimicMe")
+        if mimic, !library.own.isEmpty {
             referenceText += (referenceText.isEmpty ? "" : "\n\n") +
                 "Things the user has said about this before (their real words: talk and think like this):\n" +
                 library.own.map { "- \($0)" }.joined(separator: "\n")
         }
-        let prompt = [task(mode: mode, tone: tone), personaText(persona), styleText(me), referenceText, content.joined(separator: "\n\n")]
+        let firstComment = mode == .prompt
+        let theirWords = mode == .prompt ? 0 : theirLastWords(screen, text: text)
+        let prompt = [task(mode: mode, tone: tone), personaText(persona, firstComment: firstComment, theirWords: theirWords), styleText(me, mimic: mimic), referenceText, content.joined(separator: "\n\n")]
             .filter { !$0.isEmpty }
             .joined(separator: "\n\n")
         #if canImport(FoundationModels)

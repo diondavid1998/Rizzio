@@ -62,7 +62,7 @@ describe("persona rules", () => {
 
   test("Polish sets capitals and end punctuation", () => {
     assert.equal(applyPolish("Which One Is It.", 5), "which one is it");
-    assert.equal(applyPolish("Beyoncé is the lie.", 20), "beyoncé is the lie");
+    assert.equal(applyPolish("Beyoncé is the lie.", 20), "Beyoncé is the lie");
     assert.equal(applyPolish("Kept as is.", 50), "Kept as is.");
     assert.equal(applyPolish("ok i think the whistle is the lie", 80), "Ok I think the whistle is the lie.");
     assert.equal(applyPolish("which one is it", 80), "Which one is it?");

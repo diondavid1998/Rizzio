@@ -275,7 +275,9 @@ export function applyPolish(text, level, { question = looksLikeQuestion(text) } 
   let t = text.trim();
   if (!t) return t;
   if (level <= 10) return t.toLowerCase().replace(/(?<!\.)\.$/, "");
-  if (level <= 35) return t.replace(/^[A-Z](?=[a-z' ])/, (c) => c.toLowerCase()).replace(/(?<!\.)\.$/, "");
+  // 11-35: the writer is told to start lowercase; code only drops a full stop at the end (capitals are left alone,
+  // so a capitalized name or "I" never gets broken).
+  if (level <= 35) return t.replace(/(?<!\.)\.$/, "");
   if (level < 65) return t;
   t = t
     .replace(/^[a-z]/, (c) => c.toUpperCase())
