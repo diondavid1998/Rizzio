@@ -346,6 +346,8 @@ describe("review fixes", () => {
     assert.equal((await call("POST", "/v1/read", { mode: "auto", text: "screenshot", looksLike: "profile" })).body.read.stage, "first_comment");
     ai.readResult = read("challenge_or_hot_take");
     assert.equal((await call("POST", "/v1/read", { mode: "prompt", text: "I bet you can't name a better taco spot" })).body.read.stage, "first_comment");
+    ai.readResult = read("challenge_or_hot_take", "other");
+    assert.equal((await call("POST", "/v1/read", { mode: "auto", text: "screenshot", looksLike: "profile" })).body.read.stage, "first_comment");
     ai.readResult = read("photo", "getting_to_know");
     assert.equal((await call("POST", "/v1/read", { mode: "auto", text: "screenshot" })).body.read.stage, "first_comment");
     // A chat stays a chat, even one where only the user's own bubbles show (the model says reviving).

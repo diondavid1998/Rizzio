@@ -248,7 +248,9 @@ export function createApp({ store, ai, appToken, log = console, hourlyLimit = HO
       // A profile prompt read as a hot take or a statement is still a profile: say so, so the app offers Pickup line.
       if (raw.read) {
         const kind = String(raw.read.kind ?? "");
-        const profile = b.mode === "prompt" || kind.startsWith("profile") || kind === "photo" || (!raw.read.stage && b.mode === "auto" && b.looksLike === "profile");
+        // "other" or no stage is no chat stage: trust the phone, which saw no bubbles on both sides.
+        const unsure = !raw.read.stage || raw.read.stage === "other";
+        const profile = b.mode === "prompt" || kind.startsWith("profile") || kind === "photo" || (unsure && b.mode === "auto" && b.looksLike === "profile");
         if (profile && b.mode !== "chat") raw.read.stage = "first_comment";
       }
       res.json({ context: raw.context, read: raw.read });
