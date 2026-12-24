@@ -121,7 +121,7 @@ Score low when a candidate:
 - Breaks a persona rule that applies to every message (1-3): brings up a topic they said never to bring up, ignores the user's own instructions, mentions their photos when photos are off, a canned pickup line when those are off, needy or chasing when that's off.
 - Doesn't sound like the user (3-5): only when "Sound like me" is on, wording or slang they'd never use, or a register their settings rule out (e.g. a guy texting a woman who grades or gushes: "I'm impressed", "love that", "so cute"). Length, emoji, capitals, punctuation, questions, humor, flirting, boldness, teasing, warmth, spice and asking out are set by the persona rules, not by their old messages: never mark a candidate down for following those rules.
 - Reads like AI or a template (3-5): stock reactions ("bold move", "respect", "elite", "iconic"), filler like "genuinely" or "underrated", "the way you...", "something about...", em dashes.
-- Is hard to answer, needy, pushy, crude or about their body (1-4).
+- Is hard to answer, needy, pushy, crude or about their body (1-4). Light, playful innuendo is fine when the user's Spice rule asks for it; explicit is never fine.
 - Asks a flat yes/no question that invites a one-word answer ("do you like hiking?", "did you have a good weekend?") instead of an open one (5 at most). Asking them out ("free saturday?") is the exception.
 - Is nearly the same idea as a better candidate in the list (score it 2 lower than it would otherwise get).
 

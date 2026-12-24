@@ -876,7 +876,7 @@ describe("persona", () => {
     ai.judgeReplies = async ({ texts: t }) => t.map(() => ({ score: 7, issue: "", traits: [] }));
     ai.fixTexts = async ({ items }) => {
       ai.calls.fix = [...(ai.calls.fix ?? []), items];
-      return items.map((x) => (x.fix.startsWith("add") ? `${x.text} 😅` : "lost in five minutes"));
+      return items.map((x) => (/words/.test(x.fix) ? "lost in five minutes" : /emoji/.test(x.fix) ? `${x.text} 😅` : x.text));
     };
     await call("PUT", "/v1/me/persona", { persona: { sliders: { curiosity: 0, length: 0, emoji: 40, polish: 50 } } });
     const r = await call("POST", "/v1/replies", { mode: "chat", text: "Them: just got back from a hike" });
@@ -886,11 +886,47 @@ describe("persona", () => {
     assert.ok(shown.every((t) => t.split(/\s+/).length <= 7), `1-5 words (rewritten if over): ${shown.join(" | ")}`);
     assert.equal(shown.filter((t) => /😅/.test(t)).length, 2, "Emoji 40: 2 of the 5 carry one");
     assert.ok(!shown.some((t) => /still looking for the car/.test(t)), "the long one is left out");
+    // Pace 40 in a chat: 1 of 5 suggests meeting up. No candidate did, so one reply gets a plan added.
+    assert.equal(ai.calls.fix.flat().filter((x) => /plan to meet up/.test(x.fix)).length, 1);
+    assert.ok(!ai.calls.fix.flat().some((x) => /question to them/.test(x.fix)), "Questions 0: no question is added");
     // When every candidate is too long, the shown ones are rewritten to the Length range.
     ai.replyTexts = Array.from({ length: 10 }, (_, i) => `reply number ${i} is far too long for a one to five word setting`);
     const long = await call("POST", "/v1/replies", { mode: "prompt", text: "I love hiking" });
     assert.ok(ai.calls.fix.flat().some((x) => /make it 1-5 words/.test(x.fix)));
     assert.ok(long.body.replies.some((x) => x.text === "lost in five minutes"));
+    delete ai.judgeReplies;
+    delete ai.fixTexts;
+    delete ai.replyTexts;
+  });
+
+  test("Questions and Never needy: counts are fixed, and silence talk is rewritten", async () => {
+    ai.replyTexts = ["tacos win", "sundays rule", "horror forever", "markets early", "crosswords are a sport"];
+    ai.judgeReplies = async ({ texts: t }) => t.map(() => ({ score: 7, issue: "", traits: [] }));
+    ai.fixTexts = async ({ items }) => {
+      ai.calls.fix = [...(ai.calls.fix ?? []), items];
+      return items.map((x) => x.text);
+    };
+    ai.calls.fix = [];
+    await call("PUT", "/v1/me/persona", { persona: { sliders: { curiosity: 100, length: 0 } } });
+    await call("POST", "/v1/replies", { mode: "prompt", text: "Typical Sunday: tacos" });
+    assert.equal(ai.calls.fix.flat().filter((x) => /question to them/.test(x.fix)).length, 5, "Questions 100: all 5 ask");
+    // "Ask me about..." prompts always ask, so Questions 0 doesn't take questions out there.
+    ai.replyTexts = ["what's the best taco", "which one is it", "how did that go", "who taught you", "where is it"];
+    ai.readResult = { context: "x", read: { kind: "profile_wants_from_user", visible_hooks: [], sides: [] } };
+    ai.calls.fix = [];
+    await call("PUT", "/v1/me/persona", { persona: { sliders: { curiosity: 0, length: 0 } } });
+    const origGen = ai.generateReplies.bind(ai);
+    ai.generateReplies = async (args) => ({ ...(await origGen(args)), read: { kind: "profile_wants_from_user", sides: [] } });
+    await call("POST", "/v1/replies", { mode: "prompt", text: "Ask me about my sourdough" });
+    assert.ok(!ai.calls.fix.flat().some((x) => /asks them nothing/.test(x.fix)));
+    ai.generateReplies = origGen;
+    delete ai.readResult;
+    // Never needy: when it went quiet, a reply pointing at the silence is rewritten without it.
+    ai.replyTexts = ["two days of radio silence, bold move", "best taco you had this week", "ok new question, beach or mountains", "tacos tonight", "sunday plans"];
+    ai.calls.rewrite = [];
+    await call("PUT", "/v1/me/persona", { persona: { sliders: { length: 50 } } });
+    await call("POST", "/v1/replies", { mode: "chat", text: "Them: haha\nMe: how was your day" });
+    assert.ok(ai.calls.rewrite.some((c) => c.phrases.includes("radio silence") || c.phrases.includes("silence")));
     delete ai.judgeReplies;
     delete ai.fixTexts;
     delete ai.replyTexts;

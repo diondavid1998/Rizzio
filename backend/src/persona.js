@@ -60,6 +60,9 @@ export function personaPhrases(persona) {
   return persona?.me === "man" && persona?.into === "women" ? GUSH_PHRASES : [];
 }
 
+/** With Never needy on: words that point at their silence ("radio silence", "left me on read"), caught in code. */
+export const CHASING_PHRASES = ["silence", "radio silence", "left me on read", "left on read", "ghosted", "ghosting", "ghost me", "ignored me", "ignoring me", "didn't reply", "didnt reply", "haven't replied", "havent replied", "no reply", "still waiting", "you alive", "sent to spam", "went quiet", "gone quiet", "disappeared on me", "vanished on me"];
+
 /** The "Never mention" topics as phrases to catch in code ("politics, my ex" → politics, my ex, ex). */
 export function avoidPhrases(persona) {
   const out = new Set();
@@ -213,7 +216,7 @@ export function renderPersona(persona) {
     `- Boldness (${s.boldness}/100): ${few(c("bold"), "bold (a daring take, a confident claim about them, a dare, a direct ask)", "easygoing and safe")}.`,
     `- Teasing (${s.tease}/100): ${few(c("tease"), "a playful tease (a light roast or poke at them)", "supportive, no teasing")}.`,
     `- Warmth (${s.warmth}/100): ${few(c("warm"), "warm and affectionate (kind, openly glad about them)", "cool and unbothered, a little aloof")}.`,
-    `- Spice (${s.spice}/100): ${few(c("cheeky"), "cheeky innuendo (suggestive, never explicit or crude)", "strictly PG")}.`,
+    `- Spice (${s.spice}/100): ${few(c("cheeky"), "cheeky innuendo: a playful double meaning or a suggestive wink, never explicit or crude (\"you seem like trouble\", \"careful, I might take that as an invitation\")", "strictly PG")}.`,
     `- Pace (${s.pace}/100): in a chat, ${few(chat.counts.asks_out[0], "ask them out or suggest a specific plan (a day and an activity)", "keep it in the chat, no hints at meeting up")}; on a first comment on a profile, ${few(first.counts.asks_out[0], "suggest meeting up", "no mention of meeting up")}.`,
     `- Goal: ${GOALS[p.goal]}${p.goal === "number" ? " In a chat, exactly 2 of the 5 casually ask for their number or Instagram." : ""}${p.goal === "date" ? " In a chat, at least 2 of the 5 suggest a specific plan." : ""}${p.goal === "friend" ? " No flirting, innuendo or asking out, whatever the sliders say." : ""}${p.goal === "keepGoing" ? " Don't ask them out; at least 3 of the 5 ask them something." : ""}`,
   ];
@@ -223,7 +226,7 @@ export function renderPersona(persona) {
   if (t.noPickupLines) rules.push("- No canned pickup lines or cheesy puns.");
   if (t.mirrorEnergy) rules.push("- Mirror their energy: in a chat, move the length halfway toward their last message (they wrote 3 words → shorter; a long excited message → longer and just as excited).");
   rules.push(t.useMyInterests ? "- Use my interests: at least 1 of the 5 works in one of the user's own interests or details from About you, where it fits." : "- Don't bring up the user's own hobbies or life details unless they asked about the user.");
-  if (t.noDoubleText) rules.push("- Never needy or chasing: no 'hello??', no guilt trips, no taking silence personally.");
+  if (t.noDoubleText) rules.push("- Never needy or chasing: no 'hello??', no guilt trips. If they went quiet, never mention the silence, the wait or that they didn't reply, not even as a joke: open with a fresh, easy hook as if no time passed.");
   if (p.avoid.trim()) rules.push(`- Never bring up: ${p.avoid.trim()}. Not even in passing; if they mention it, reply to something else.`);
   if (p.notes.trim()) rules.push(`- The user's own instructions (follow them in every message): ${p.notes.trim()}`);
   const parts = [

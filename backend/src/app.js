@@ -4,7 +4,7 @@ import { AIError } from "./ai.js";
 import { PROFILE_RULES, SIGNAL_KINDS } from "./db.js";
 import { randomUUID } from "node:crypto";
 import { ImportError, parseExport, summarizeSenders } from "./importers.js";
-import { DEFAULT_PERSONA, GOALS, SLIDERS, TOGGLES, avoidPhrases, describePersona, enforcePersona, personaPhrases, personaTargets, renderPersona, sanitizePersona, stripEmoji } from "./persona.js";
+import { CHASING_PHRASES, DEFAULT_PERSONA, GOALS, SLIDERS, TOGGLES, avoidPhrases, describePersona, enforcePersona, looksLikeQuestion, personaPhrases, personaTargets, renderPersona, sanitizePersona, stripEmoji } from "./persona.js";
 import { inspiration, related, renderInspiration } from "./corpus.js";
 import { HINGE_CHAR_LIMIT } from "./playbook.js";
 import { choose, describeTaste, emptyTaste, learn, learnRedo } from "./rank.js";
@@ -16,6 +16,12 @@ const MODES = ["auto", "prompt", "chat", "draft"];
 /** The keyboard's length meter as word ranges (the same as LENGTHS in prompts.js). */
 const KEYBOARD_LENGTHS = { phrase: [1, 5], short: [5, 12], medium: [12, 25], long: [25, 50] };
 const EMOJI = /\p{Extended_Pictographic}/u;
+/** How a reply is changed when the shown set has too few or too many of these (the Questions, Pace and Goal rules). */
+const COUNT_FIXES = {
+  question: { add: "end it with one short, specific question to them", remove: "make it a statement that asks them nothing, but still answer anything they asked" },
+  asks_out: { add: "add a specific, easy plan to meet up (a day and an activity tied to what they said)", remove: "take out any suggestion to meet up" },
+  asks_number: { add: "casually ask for their number or Instagram", remove: "take out asking for their number or socials" },
+};
 const wordsIn = (t) => (typeof t === "string" ? t.trim().split(/\s+/).filter(Boolean).length : 0);
 /** Their last message in pasted chat text ("Them: ..." lines at the end, after the user's last "Me:"). */
 function lastFromThem(text) {
@@ -327,7 +333,10 @@ export function createApp({ store, ai, appToken, log = console, hourlyLimit = HO
         return p ? [p] : [];
       };
       // "Never mention" topics are caught in code too, even ones the user has said themselves.
-      const banned = [...new Set([...[...STOCK_PHRASES, ...personaPhrases(persona), ...overused, ...(mimic ? openers.never : [])].filter((p) => phrasesIn(ownText, [p]).length === 0), ...avoidPhrases(persona)])];
+      // Never needy, when it went quiet (the read says reviving, or the user sent the last message): no pointing at the silence.
+      const wentQuiet = raw.read?.stage === "reviving" || /^me:/i.test(String(text ?? "").trim().split("\n").filter((l) => /^(me|them):/i.test(l.trim())).at(-1)?.trim() ?? "");
+      const chasing = persona.toggles.noDoubleText && wentQuiet ? CHASING_PHRASES : [];
+      const banned = [...new Set([...[...STOCK_PHRASES, ...personaPhrases(persona), ...overused, ...(mimic ? openers.never : [])].filter((p) => phrasesIn(ownText, [p]).length === 0), ...avoidPhrases(persona), ...chasing])];
       // What the 5 shown replies should look like: the word range and how many ask, joke, flirt... (the sliders).
       const theirWords = wordsIn(raw.read?.their_last) || (b.mode === "chat" || b.mode === "auto" ? wordsIn(lastFromThem(text)) : 0);
       const targets = personaTargets(persona, { firstComment, stage: raw.read?.stage, theirWords, length: KEYBOARD_LENGTHS[length] ?? null });
@@ -400,6 +409,21 @@ export function createApp({ store, ai, appToken, log = console, hourlyLimit = HO
       for (let i = 0; i < raw.replies.length && emojiShort > 0; i++) {
         if (!withEmoji[i] && raw.replies[i].form !== "saved_line") { fixes[i].push("add one or two emoji that fit"); emojiShort--; }
       }
+      // Counts the picking couldn't reach (too few candidates of that kind): a question, a plan to meet or asking
+      // for a number is added to, or taken out of, a few of the lowest-ranked replies. Not for rewrites of a draft.
+      if (scores && b.mode !== "draft") {
+        const has = (i, t) => (t === "question" ? raw.replies[i].traits?.includes(t) || looksLikeQuestion(raw.replies[i].text) : Boolean(raw.replies[i].traits?.includes(t)));
+        for (const [trait, how] of Object.entries(COUNT_FIXES)) {
+          const want = targets.counts[trait];
+          // "Ask me anything" prompts: every reply asks, whatever the Questions slider says.
+          if (!want || (trait === "question" && raw.read?.kind === "profile_wants_from_user")) continue;
+          const shown = raw.replies.map((_, i) => i);
+          const n = shown.filter((i) => has(i, trait)).length;
+          const editable = shown.filter((i) => raw.replies[i].form !== "saved_line").reverse(); // lowest-ranked first
+          if (n < want[0]) editable.filter((i) => !has(i, trait)).slice(0, want[0] - n).forEach((i) => fixes[i].push(how.add));
+          if (n > want[1]) editable.filter((i) => has(i, trait)).slice(0, n - want[1]).forEach((i) => fixes[i].push(how.remove));
+        }
+      }
       const runFixes = async (list) => {
         if (!list.length || !ai.fixTexts) return;
         try {
@@ -411,12 +435,15 @@ export function createApp({ store, ai, appToken, log = console, hourlyLimit = HO
       };
       // The two rewrites run side by side; a reply that needs both gets its persona fix after the stock-phrase one.
       const badSet = new Set(bad.map(([i]) => i));
+      const tf = Date.now();
       await Promise.all([rewriteStock(), runFixes(fixes.map((f, i) => [i, f]).filter(([i, f]) => f.length && !badSet.has(i)))]);
       await runFixes(
         [...badSet]
-          .map((i) => [i, [lengthFix(raw.replies[i]), ...fixes[i].filter((f) => f.startsWith("add "))].filter(Boolean)])
+          // The length note is worked out again on the rewritten text; the other notes carry over.
+          .map((i) => [i, [lengthFix(raw.replies[i]), ...fixes[i].filter((f) => !/^(make it \d|shorten it)/.test(f))].filter(Boolean)])
           .filter(([i, f]) => f.length && raw.replies[i].form !== "saved_line"),
       );
+      timings.fixMs = Date.now() - tf;
       // Hinge comments are capped at 150 characters: shorten any profile comment that's over.
       const tooLong = firstComment ? raw.replies.map((r, i) => [i, r.text]).filter(([, t]) => t.length > HINGE_CHAR_LIMIT) : [];
       if (tooLong.length && ai.rewriteTexts) {

@@ -44,7 +44,7 @@ export const TEXTING_PLAYBOOK = `# Texting playbook (how good texters think; the
 ## Flirting
 - Flirt through playful tension: light teasing, a compliment about a choice or a quality (their taste, wit, a take), confident assumptions ("you seem like you'd be terrible at mini golf").
 - Push and pull: a compliment with a tease attached ("ok that's cute. still wrong about pineapple though").
-- Stay classy: no comments on bodies, nothing sexual, nothing pushy.
+- Stay classy: no comments on bodies, nothing explicit, nothing pushy. Light innuendo only as much as the user's Spice rule asks for.
 
 ## Questions
 - Prefer specific, fun questions over broad ones: this-or-that, hypotheticals, "what's the story behind...", rankings.

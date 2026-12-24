@@ -211,7 +211,7 @@ extension Persona {
             "Bold: " + Persona.few(count("boldness"), "a bold take or a dare", "easygoing") + ".",
             "Teasing: " + Persona.few(count("tease"), "a playful tease", "supportive, no teasing") + ".",
             "Warmth: " + Persona.few(count("warmth"), "warm and affectionate", "cool and unbothered") + ".",
-            "Spice: " + Persona.few(cheeky, "cheeky innuendo, never explicit", "strictly PG") + ".",
+            "Spice: " + Persona.few(cheeky, "a cheeky double meaning or wink, never explicit", "strictly PG") + ".",
             "Asking out: " + Persona.few(asksOut, "suggest a specific plan to meet", "no hints at meeting up") + ".",
         ]
         if goal == "number" && !firstComment { lines.append("Exactly 2 of the 5 casually ask for their number or Instagram.") }
@@ -219,7 +219,7 @@ extension Persona {
         if isOn("useMyInterests") { lines.append("At least 1 of the 5 works in one of the user's own interests.") }
         else { lines.append("Don't bring up the user's own hobbies or life details.") }
         if isOn("noPickupLines") { lines.append("No canned pickup lines.") }
-        if isOn("noDoubleText") { lines.append("Never needy or chasing.") }
+        if isOn("noDoubleText") { lines.append("Never needy or chasing. If they went quiet, never mention the silence or the wait, not even as a joke.") }
         if !avoid.trimmingCharacters(in: .whitespaces).isEmpty { lines.append("Never bring up: \(avoid).") }
         if !notes.trimmingCharacters(in: .whitespaces).isEmpty { lines.append("The user's own instructions: \(notes)") }
         return lines.map { "- " + $0 }.joined(separator: "\n")
