@@ -326,7 +326,7 @@ export function renderOpenerUsage({ used, never }) {
   return lines.join("\n");
 }
 
-export function renderReplyRequest({ mode, tone, text, draft, hasImage, earlier = 0, current = true, instruction, previous, length, ownRelated, stance, stanceTopic, side, overused, hook, lines, words }) {
+export function renderReplyRequest({ mode, tone, text, draft, hasImage, earlier = 0, current = true, instruction, previous, length, ownRelated, stance, stanceTopic, side, overused, hook, lines, words, plan }) {
   const parts = [];
   if (mode === "auto")
     parts.push(
@@ -370,6 +370,13 @@ export function renderReplyRequest({ mode, tone, text, draft, hasImage, earlier 
   } else if (SIDES[stance]) {
     parts.push(
       `The user picked a side${stanceTopic?.trim() ? ` on "${stanceTopic.trim()}"` : ""}: ${stance.toUpperCase()}. ${stance === "both" ? "Across the 5 messages" : "Every one of the 5 messages takes that side"} (${SIDES[stance]}), in the user's own voice and persona.`,
+    );
+  }
+  if (plan?.length) {
+    parts.push(
+      "Plan for the 10 candidates (from the user's persona rules; write candidate n to line n, in any order of forms, and don't re-plan). " +
+        "Anything not listed is up to you. The rules' exceptions still win: always answer what they asked, every message asks when they asked to be asked something, and only suggest meeting up in a chat or when it fits:\n" +
+        plan.join("\n"),
     );
   }
   if (!LENGTHS[length] && words) {

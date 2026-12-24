@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
-import { applyPolish, avoidPhrases, enforcePersona, looksLikeQuestion, mirrorRange, outOfFive, personaTargets, renderPersona, wordRange } from "../src/persona.js";
+import { applyPolish, avoidPhrases, candidatePlan, enforcePersona, looksLikeQuestion, mirrorRange, outOfFive, personaTargets, renderPersona, wordRange } from "../src/persona.js";
 
 describe("persona rules", () => {
   test("every slider value is a count out of the 5 replies", () => {
@@ -79,5 +79,15 @@ describe("persona rules", () => {
   test("Never mention topics become phrases caught in code", () => {
     assert.deepEqual(avoidPhrases({ avoid: "politics, my ex and my job" }), ["politics", "my ex", "ex", "my job", "job"]);
     assert.deepEqual(avoidPhrases({ avoid: "" }), []);
+  });
+
+  test("the candidate plan spreads each count over the 10 (2 of 10 per 1 of 5)", () => {
+    const plan = candidatePlan(personaTargets({ sliders: { curiosity: 60, flirt: 0, humor: 100, humorStyle: 100, emoji: 40 } }));
+    assert.equal(plan.length, 10);
+    assert.equal(plan.filter((l) => l.includes("asks them a question")).length, 6);
+    assert.equal(plan.filter((l) => l.includes("asks nothing")).length, 4);
+    assert.equal(plan.filter((l) => l.includes("flirty")).length, 0);
+    assert.equal(plan.filter((l) => l.includes("dry, deadpan joke")).length, 10);
+    assert.equal(plan.filter((l) => l.includes("emoji")).length, 4);
   });
 });

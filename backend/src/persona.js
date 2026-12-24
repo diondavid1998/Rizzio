@@ -197,6 +197,47 @@ function polishRule(v) {
   return "polished and proper: full sentences, correct grammar and punctuation, capital letters, no slang or shorthand";
 }
 
+/** Where each trait sits in the 10 candidates (spread so the mixes vary), and how a slot with or without it reads. */
+const PLAN_TRAITS = [
+  { key: "question", offset: 0, yes: "asks them a question", no: "asks nothing (a statement, guess or take)" },
+  { key: "joke", offset: 1, yes: "a joke" },
+  { key: "flirty", offset: 2, yes: "flirty" },
+  { key: "bold", offset: 3, yes: "bold" },
+  { key: "tease", offset: 4, yes: "teases them" },
+  { key: "warm", offset: 5, yes: "warm" },
+  { key: "cheeky", offset: 6, yes: "cheeky innuendo" },
+  { key: "asks_out", offset: 7, yes: "suggests a specific plan to meet" },
+  { key: "asks_number", offset: 8, yes: "asks for their number or Instagram" },
+  { key: "uses_interest", offset: 9, yes: "works in one of the user's interests" },
+];
+
+/**
+ * A line per candidate saying what it does, worked out from the persona's counts (2 of 10 per 1 of 5), so the
+ * writer doesn't have to plan the mix itself (that planning made it slow, and sometimes ran out of room).
+ */
+export function candidatePlan(targets, n = 10) {
+  const slots = Array.from({ length: n }, () => []);
+  const emojiSlots = new Set();
+  const spread = (k, offset) => Array.from({ length: Math.min(n, k) }, (_, j) => (Math.floor((j * n) / Math.min(n, k)) + offset) % n);
+  for (const t of PLAN_TRAITS) {
+    const want = targets.counts?.[t.key]?.[0] ?? 0;
+    const k = Math.min(n, want * 2);
+    const at = new Set(spread(k, t.offset));
+    let jokes = 0;
+    for (let i = 0; i < n; i++) {
+      if (at.has(i)) {
+        if (t.key === "joke") {
+          // Humor style: the first share of the joke slots are dry, the rest goofy.
+          const dry = (targets.counts?.deadpan?.[0] ?? 0) * 2;
+          slots[i].push(jokes++ < dry ? "a dry, deadpan joke" : "a goofy, silly joke");
+        } else slots[i].push(t.yes);
+      } else if (t.no && targets.counts?.[t.key]) slots[i].push(t.no);
+    }
+  }
+  for (const i of spread(Math.min(n, (targets.emoji ?? 0) * 2), 3)) emojiSlots.add(i);
+  return slots.map((s, i) => `${i + 1}. ${[...s, emojiSlots.has(i) ? "one or two emoji" : null].filter(Boolean).join(" · ") || "plain"}`);
+}
+
 /** Turns the settings into the rules the reply model (and the judge) follow. */
 export function renderPersona(persona) {
   const p = sanitizePersona(persona);
@@ -231,7 +272,7 @@ export function renderPersona(persona) {
   if (p.notes.trim()) rules.push(`- The user's own instructions (follow them in every message): ${p.notes.trim()}`);
   const parts = [
     "## Persona rules (the user set these; they override everything else, including how the user usually texts)",
-    "Each count is out of the 5 messages the user will see. Across the 10 candidates, write about twice each count (3 of 5 → about 6 of 10) so the best 5 can match. Don't spend long planning or counting: Rizzio picks the 5 and fixes the counts and lengths afterwards.",
+    "Each count is out of the 5 messages the user will see. The request includes a plan for the 10 candidates that already covers these counts: write each candidate to its line of the plan, without re-planning or counting. Rizzio picks the 5 and fixes counts and lengths afterwards.",
     lines.join("\n"),
     rules.join("\n"),
     t.mimicMe

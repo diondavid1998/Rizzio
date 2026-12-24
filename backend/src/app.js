@@ -4,7 +4,7 @@ import { AIError } from "./ai.js";
 import { PROFILE_RULES, SIGNAL_KINDS } from "./db.js";
 import { randomUUID } from "node:crypto";
 import { ImportError, parseExport, summarizeSenders } from "./importers.js";
-import { CHASING_PHRASES, DEFAULT_PERSONA, GOALS, SLIDERS, TOGGLES, avoidPhrases, describePersona, enforcePersona, looksLikeQuestion, personaPhrases, personaTargets, renderPersona, sanitizePersona, stripEmoji } from "./persona.js";
+import { CHASING_PHRASES, DEFAULT_PERSONA, candidatePlan, GOALS, SLIDERS, TOGGLES, avoidPhrases, describePersona, enforcePersona, looksLikeQuestion, personaPhrases, personaTargets, renderPersona, sanitizePersona, stripEmoji } from "./persona.js";
 import { inspiration, related, renderInspiration } from "./corpus.js";
 import { HINGE_CHAR_LIMIT } from "./playbook.js";
 import { choose, describeTaste, emptyTaste, learn, learnRedo } from "./rank.js";
@@ -306,8 +306,11 @@ export function createApp({ store, ai, appToken, log = console, hourlyLimit = HO
       // A few relevant exchanges from the built-in library, as ideas for angle and flow (not voice).
       const refs = renderInspiration(inspiration([text, draft, instruction].filter(Boolean).join("\n"), { mode: b.mode, limit: b.mode === "draft" ? 3 : 6 }));
       // The word range the writer aims for (the read isn't in yet: a pasted chat's last message is used for Mirror).
-      const aimWords = personaTargets(persona, { firstComment: b.mode === "prompt", theirWords: b.mode === "chat" || b.mode === "auto" ? wordsIn(lastFromThem(text)) : 0 }).words;
-      const requestText = [renderReplyRequest({ mode: b.mode, tone, text, draft, hasImage: !!image || earlier.length > 0, earlier: earlier.length, current: !!image, instruction, previous, length, ownRelated, stance, stanceTopic, side, overused, hook, lines: savedLines, words: aimWords }), refs].filter(Boolean).join("\n\n");
+      const aim = personaTargets(persona, { firstComment: b.mode === "prompt", theirWords: b.mode === "chat" || b.mode === "auto" ? wordsIn(lastFromThem(text)) : 0 });
+      const aimWords = aim.words;
+      // A draft keeps the user's own message, so it gets no plan; a typed take or a picked side still does.
+      const plan = b.mode === "draft" ? null : candidatePlan(aim);
+      const requestText = [renderReplyRequest({ mode: b.mode, tone, text, draft, hasImage: !!image || earlier.length > 0, earlier: earlier.length, current: !!image, instruction, previous, length, ownRelated, stance, stanceTopic, side, overused, hook, lines: savedLines, words: aimWords, plan }), refs].filter(Boolean).join("\n\n");
       // Premium Plus (the app sends X-Rizzio-Tier: plus) is written by the stronger model.
       const plus = req.get("x-rizzio-tier") === "plus";
       const t0 = Date.now();

@@ -816,6 +816,7 @@ describe("persona", () => {
     await call("POST", "/v1/replies", { mode: "prompt", text: "I love hiking", length: "auto" });
     // Auto: the persona's Length slider decides (35 → 9-14 words), worked out in code.
     assert.match(ai.calls.replies.at(-1).requestText, /Length for this request: about 9-14 words per message/);
+    assert.match(ai.calls.replies.at(-1).requestText, /Plan for the 10 candidates[\s\S]*\n10\. /);
     // A pasted chat with a 2-word last message pulls it shorter (Mirror their energy).
     await call("POST", "/v1/replies", { mode: "chat", text: "Me: how was your weekend\nThem: lol good" });
     assert.match(ai.calls.replies.at(-1).requestText, /about 5-9 words per message/);
