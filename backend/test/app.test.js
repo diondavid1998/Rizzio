@@ -339,6 +339,23 @@ describe("review fixes", () => {
     delete ai.readResult;
   });
 
+  test("quick read says a profile is a profile (first_comment), so the app offers Pickup line", async () => {
+    const read = (kind, stage) => ({ context: "Replying to: My most irrational fear: geese", read: { kind, ...(stage ? { stage } : {}), sides: [{ label: "Tease the geese", how: "x" }] } });
+    // A profile prompt read as a statement or a hot take, with no stage: the phone saw a profile.
+    ai.readResult = read("story_or_statement");
+    assert.equal((await call("POST", "/v1/read", { mode: "auto", text: "screenshot", looksLike: "profile" })).body.read.stage, "first_comment");
+    ai.readResult = read("challenge_or_hot_take");
+    assert.equal((await call("POST", "/v1/read", { mode: "prompt", text: "I bet you can't name a better taco spot" })).body.read.stage, "first_comment");
+    ai.readResult = read("photo", "getting_to_know");
+    assert.equal((await call("POST", "/v1/read", { mode: "auto", text: "screenshot" })).body.read.stage, "first_comment");
+    // A chat stays a chat, even one where only the user's own bubbles show (the model says reviving).
+    ai.readResult = read("question", "reviving");
+    assert.equal((await call("POST", "/v1/read", { mode: "auto", text: "screenshot", looksLike: "profile" })).body.read.stage, "reviving");
+    ai.readResult = read("profile_prompt");
+    assert.equal((await call("POST", "/v1/read", { mode: "chat", text: "Them: hey" })).body.read.stage, undefined);
+    delete ai.readResult;
+  });
+
   test("quick read: options to ask about within seconds, cleaned up like full replies", async () => {
     await call("PUT", "/v1/me/persona", { persona: { toggles: { noPhotos: true } } });
     const r = await call("POST", "/v1/read", { mode: "auto", text: "screenshot" });

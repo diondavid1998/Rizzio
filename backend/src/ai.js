@@ -76,7 +76,9 @@ const REPLY_SCHEMA = {
 };
 
 /** The quick read: just what's on screen and the options to ask about (a small slice of REPLY_SCHEMA). */
-const READ_KEYS = ["hook", "visible_hooks", "kind", "reference", "side_topic", "sides"];
+// stage says profile (first_comment) or chat: the app offers Pickup line only on profiles, and kind alone
+// can't tell (a profile prompt is often read as a hot take or a statement).
+const READ_KEYS = ["hook", "visible_hooks", "kind", "stage", "reference", "side_topic", "sides"];
 const READ_SCHEMA = {
   type: "object",
   properties: {

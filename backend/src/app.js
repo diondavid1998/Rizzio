@@ -245,6 +245,12 @@ export function createApp({ store, ai, appToken, log = console, hourlyLimit = HO
         "\n\nFor now only read: fill in read and context. The replies are written in a second step, after the user picks how to reply.";
       const raw = await ai.readScreen({ memory, requestText, image, plus: req.get("x-rizzio-tier") === "plus" });
       normalizeRead(raw, { persona, hook, text, mode: b.mode });
+      // A profile prompt read as a hot take or a statement is still a profile: say so, so the app offers Pickup line.
+      if (raw.read) {
+        const kind = String(raw.read.kind ?? "");
+        const profile = b.mode === "prompt" || kind.startsWith("profile") || kind === "photo" || (!raw.read.stage && b.mode === "auto" && b.looksLike === "profile");
+        if (profile && b.mode !== "chat") raw.read.stage = "first_comment";
+      }
       res.json({ context: raw.context, read: raw.read });
     } catch (err) {
       next(err);
