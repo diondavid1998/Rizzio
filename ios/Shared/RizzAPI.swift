@@ -31,6 +31,9 @@ struct RizzResult: Decodable {
         let side_topic: String?
         var sides: [SideChoice]? = nil
         var visible_hooks: [String]? = nil
+        /// What kind of message it is ("profile_prompt", "photo", "question"...) and where the chat is ("first_comment"...).
+        var kind: String? = nil
+        var stage: String? = nil
     }
     var read: ReadInfo? = nil
     /// Earlier Rizzio lines this chat screenshot shows got an answer (learned as real results).
@@ -65,12 +68,15 @@ enum RizzAPI {
         var speculative: Bool? = nil
         /// What the phone saw on a Back Tap screenshot ("profile" / "chat"), so the server can think less on profiles.
         var looksLike: String? = nil
+        /// "Pickup line" picked after Back Tap: pickup lines for this profile instead of ordinary replies.
+        var pickup: Bool? = nil
     }
 
     static func generate(mode: RizzMode, tone: Tone? = nil, jpeg: Data? = nil, text: String? = nil, draft: String? = nil,
                          instruction: String? = nil, previous: [String] = [], length: ReplyLength? = nil,
                          earlier: [Data] = [], stance: String? = nil, stanceTopic: String? = nil,
-                         side: SideChoice? = nil, hook: String? = nil, speculative: Bool = false, looksLike: String? = nil) async throws -> RizzResult {
+                         side: SideChoice? = nil, hook: String? = nil, speculative: Bool = false, looksLike: String? = nil,
+                         pickup: Bool = false) async throws -> RizzResult {
         let payload = ReplyPayload(
             mode: mode,
             tone: (tone ?? SharedStore.shared.tone).rawValue,
@@ -86,7 +92,8 @@ enum RizzAPI {
             side: side,
             hook: hook,
             speculative: speculative ? true : nil,
-            looksLike: looksLike
+            looksLike: looksLike,
+            pickup: pickup ? true : nil
         )
         return try await send("POST", "v1/replies", body: payload, timeout: 60)
     }
@@ -122,11 +129,12 @@ enum RizzAPI {
         side: SideChoice? = nil,
         sideOptions: [SideChoice]? = nil,
         hook: String? = nil,
-        looksLike: String? = nil
+        looksLike: String? = nil,
+        pickup: Bool = false
     ) async throws -> SuggestionBatch {
         let batch = try await generateBatch(mode: mode, tone: tone, jpeg: jpeg, text: text, draft: draft, instruction: instruction,
                                             previous: previous, earlier: earlier, stance: stance, stanceTopic: stanceTopic,
-                                            side: side, sideOptions: sideOptions, hook: hook, looksLike: looksLike)
+                                            side: side, sideOptions: sideOptions, hook: hook, looksLike: looksLike, pickup: pickup)
         use(batch, jpeg: jpeg, keepScreenshot: keepScreenshot)
         return batch
     }
@@ -153,7 +161,8 @@ enum RizzAPI {
         sideOptions: [SideChoice]? = nil,
         hook: String? = nil,
         speculative: Bool = false,
-        looksLike: String? = nil
+        looksLike: String? = nil,
+        pickup: Bool = false
     ) async throws -> SuggestionBatch {
         let store = SharedStore.shared
         let result: RizzResult
@@ -164,14 +173,15 @@ enum RizzAPI {
                                                      draft: draft, persona: store.persona, me: me,
                                                      instruction: instruction, previous: previous,
                                                      length: store.replyLength, earlier: earlier,
-                                                     stance: stance, stanceTopic: stanceTopic, side: side, hook: hook)
+                                                     stance: stance, stanceTopic: stanceTopic, side: side, hook: hook, pickup: pickup)
             let saved = try? await saveGeneration(mode: mode, tone: tone ?? store.tone, context: local.context, replies: local.replies)
             result = RizzResult(generationId: saved ?? "", context: local.context, replies: local.replies,
                                 read: .init(side_topic: local.sideTopic, sides: local.sideOptions))
         } else {
             result = try await generate(mode: mode, tone: tone, jpeg: jpeg, text: text, draft: draft,
                                         instruction: instruction, previous: previous, earlier: earlier,
-                                        stance: stance, stanceTopic: stanceTopic, side: side, hook: hook, speculative: speculative, looksLike: looksLike)
+                                        stance: stance, stanceTopic: stanceTopic, side: side, hook: hook, speculative: speculative, looksLike: looksLike,
+                                        pickup: pickup)
         }
         // Did one of Rizzio's earlier lines get an answer? The phone reads the chat bubbles itself (no AI cost),
         // and the server matches them against what Rizzio wrote.

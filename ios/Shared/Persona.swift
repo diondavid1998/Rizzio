@@ -185,7 +185,8 @@ extension Persona {
     }
 
     /// The settings as rules for the on-phone model; they override the user's own texting habits.
-    func rulesText(firstComment: Bool, theirWords: Int = 0) -> String {
+    func rulesText(firstComment: Bool, theirWords: Int = 0, pickup: Bool = false) -> String {
+        if pickup { return pickupRulesText() }
         var words = Persona.wordRange(value("length"))
         if isOn("mirrorEnergy") && !firstComment && theirWords > 0 {
             let t = (Double(words.lowerBound + words.upperBound) / 2 + Double(theirWords)) / 2
@@ -220,6 +221,21 @@ extension Persona {
         else { lines.append("Don't bring up the user's own hobbies or life details.") }
         if isOn("noPickupLines") { lines.append("No canned pickup lines.") }
         if isOn("noDoubleText") { lines.append("Never needy or chasing. If they went quiet, never mention the silence or the wait, not even as a joke.") }
+        if !avoid.trimmingCharacters(in: .whitespaces).isEmpty { lines.append("Never bring up: \(avoid).") }
+        if !notes.trimmingCharacters(in: .whitespaces).isEmpty { lines.append("The user's own instructions: \(notes)") }
+        return lines.map { "- " + $0 }.joined(separator: "\n")
+    }
+
+    /// Pickup line (picked after Back Tap): only the style rules apply; No pickup lines and the counts don't.
+    func pickupRulesText() -> String {
+        let emoji = isOn("noEmoji") ? 0 : count("emoji")
+        var lines: [String] = [
+            "Emoji: " + Persona.few(emoji, "one or two emoji", "no emoji") + ".",
+            "Capitals and punctuation: " + Persona.polishRule(value("polish")) + ".",
+            goal == "friend" ? "Keep them playful and friendly, never romantic or suggestive."
+                : value("spice") >= 20 ? "A cheeky wink is fine in a few, never explicit." : "Strictly PG: sweet or silly, not suggestive.",
+        ]
+        if isOn("noPhotos") { lines.append("Never mention their photos or how they look: build on their written prompts.") }
         if !avoid.trimmingCharacters(in: .whitespaces).isEmpty { lines.append("Never bring up: \(avoid).") }
         if !notes.trimmingCharacters(in: .whitespaces).isEmpty { lines.append("The user's own instructions: \(notes)") }
         return lines.map { "- " + $0 }.joined(separator: "\n")

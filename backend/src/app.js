@@ -273,6 +273,8 @@ export function createApp({ store, ai, appToken, log = console, hourlyLimit = HO
       const side = b.side && typeof b.side === "object" && str(b.side.label, 60)
         ? { label: str(b.side.label, 60), how: str(b.side.how, 200) ?? "" }
         : null;
+      // "Pickup line" picked after Back Tap: 10 pickup lines for this profile, the best 5 shown.
+      const pickup = b.pickup === true && b.mode !== "draft";
       const previous = Array.isArray(b.previous) ? b.previous.filter((t) => typeof t === "string").slice(0, 10).map((t) => t.slice(0, 300)) : [];
       if (!image && !earlier.length && !text?.trim() && !draft?.trim()) return res.status(400).json({ error: "Send an image, text, or draft." });
 
@@ -280,6 +282,8 @@ export function createApp({ store, ai, appToken, log = console, hourlyLimit = HO
       // A preview (the app's Test drive) can try unsaved slider settings and isn't saved or learned from.
       const preview = b.preview === true;
       const persona = preview && b.persona ? sanitizePersona(b.persona) : sanitizePersona(store.getPersona(req.userId));
+      // Asked for on purpose, so the No pickup lines setting doesn't block them.
+      if (pickup) persona.toggles = { ...persona.toggles, noPickupLines: false };
       const best = store.bestExamples(req.userId, 25, { ownWordsOnly: true });
       // How the user really uses "wait", "ngl", "lowkey"... from all of their own messages.
       const ownAll = store.listExamples(req.userId).filter((e) => !AI_WRITTEN.has(e.source)).map((e) => e.text);
@@ -288,7 +292,7 @@ export function createApp({ store, ai, appToken, log = console, hourlyLimit = HO
       const sentLately = store.listExamples(req.userId, "picked").slice(-SENT_SHOWN).reverse();
       // The persona rules come first and win; "Sound like me" off leaves out the user's own messages and habits.
       const mimic = persona.toggles.mimicMe;
-      const memory = [renderPersona(persona), renderMemory(user, best, { mimic }), mimic ? renderSent(sentLately) : "", mimic ? renderOpenerUsage(openers) : "", renderChoices(store.getChoices(req.userId))].filter(Boolean).join("\n\n");
+      const memory = [renderPersona(persona, { pickup }), renderMemory(user, best, { mimic }), mimic ? renderSent(sentLately) : "", mimic ? renderOpenerUsage(openers) : "", renderChoices(store.getChoices(req.userId))].filter(Boolean).join("\n\n");
       // Remember how the user chose to tackle this one: the side they picked, or their own typed take.
       const TAKE = "Reply the way the user wants to tackle it: ";
       const take = instruction?.startsWith(TAKE) ? instruction.slice(TAKE.length).replace(/\. All 5 messages follow this\.$/, "").trim() : null;
@@ -309,8 +313,9 @@ export function createApp({ store, ai, appToken, log = console, hourlyLimit = HO
       const aim = personaTargets(persona, { firstComment: b.mode === "prompt", theirWords: b.mode === "chat" || b.mode === "auto" ? wordsIn(lastFromThem(text)) : 0 });
       const aimWords = aim.words;
       // A draft keeps the user's own message, so it gets no plan; a typed take or a picked side still does.
-      const plan = b.mode === "draft" ? null : candidatePlan(aim);
-      const requestText = [renderReplyRequest({ mode: b.mode, tone, text, draft, hasImage: !!image || earlier.length > 0, earlier: earlier.length, current: !!image, instruction, previous, length, ownRelated, stance, stanceTopic, side, overused, hook, lines: savedLines, words: aimWords, plan }), refs].filter(Boolean).join("\n\n");
+      // Pickup lines get neither: the counts and word range don't apply to them.
+      const plan = b.mode === "draft" || pickup ? null : candidatePlan(aim);
+      const requestText = [renderReplyRequest({ mode: b.mode, tone, text, draft, hasImage: !!image || earlier.length > 0, earlier: earlier.length, current: !!image, instruction, previous, length: pickup ? null : length, ownRelated, stance, stanceTopic, side, overused, hook, lines: savedLines, words: pickup ? null : aimWords, plan, pickup }), refs].filter(Boolean).join("\n\n");
       // Premium Plus (the app sends X-Rizzio-Tier: plus) is written by the stronger model.
       const plus = req.get("x-rizzio-tier") === "plus";
       const t0 = Date.now();
@@ -363,12 +368,12 @@ export function createApp({ store, ai, appToken, log = console, hourlyLimit = HO
       const candidateFlags = candidates.map((r) => [...phrasesIn(r.text, banned), ...pivot(r)]);
       const taste = store.getTaste(req.userId);
       const wantJoke = Boolean(raw.read?.her_humor?.trim());
-      raw.replies = choose(candidates, { scores, flags: candidateFlags, taste, wantJoke, targets });
+      raw.replies = choose(candidates, { scores, flags: candidateFlags, taste, wantJoke, targets: pickup ? null : targets });
       // Instant side answers at no extra cost: the candidates already cover every option, tagged with it.
       // For each option with 3+ clean ones, the judge's best are kept as their own set, ready for when the user taps it.
       const bySide = {};
       // Any instruction (a redo, "shorter", a typed take) shapes every candidate, so the per-side sets still fit it.
-      if (scores && !side?.label && !stance) {
+      if (scores && !side?.label && !stance && !pickup) {
         for (const o of raw.read?.sides ?? []) {
           const idx = candidates
             .map((_, i) => i)
@@ -401,7 +406,7 @@ export function createApp({ store, ai, appToken, log = console, hourlyLimit = HO
       const [lo, hi] = targets.words;
       const lengthFix = (r) => {
         const w = wordsIn(r.text);
-        if (w < lo - 1 || w > hi + 1) return `make it ${lo}-${hi} words (it has ${w})${firstComment ? ", under 150 characters" : ""}`;
+        if (!pickup && (w < lo - 1 || w > hi + 1)) return `make it ${lo}-${hi} words (it has ${w})${firstComment ? ", under 150 characters" : ""}`;
         if (firstComment && r.text.length > HINGE_CHAR_LIMIT) return "shorten it to under 150 characters";
         return null;
       };
@@ -416,7 +421,7 @@ export function createApp({ store, ai, appToken, log = console, hourlyLimit = HO
       }
       // Counts the picking couldn't reach (too few candidates of that kind): a question, a plan to meet or asking
       // for a number is added to, or taken out of, a few of the lowest-ranked replies. Not for rewrites of a draft.
-      if (scores && b.mode !== "draft") {
+      if (scores && b.mode !== "draft" && !pickup) {
         const has = (i, t) => (t === "question" ? raw.replies[i].traits?.includes(t) || looksLikeQuestion(raw.replies[i].text) : Boolean(raw.replies[i].traits?.includes(t)));
         for (const [trait, how] of Object.entries(COUNT_FIXES)) {
           const want = targets.counts[trait];

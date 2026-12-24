@@ -6,7 +6,7 @@ import { PROFILE_REVIEW_SCHEMA, PROFILE_REVIEW_SYSTEM } from "./profileReview.js
 /** How a reply responds to what was said. The model picks one per reply and must use at least 4 different ones. */
 export const REPLY_FORMS = [
   "answer", "answer_and_ask", "play_along", "comeback", "tease_back", "agree_and_raise", "playful_disagree",
-  "guess", "follow_up_question", "callback", "story", "compliment_back", "make_plans", "hook", "saved_line", "joke",
+  "guess", "follow_up_question", "callback", "story", "compliment_back", "make_plans", "hook", "saved_line", "joke", "pickup_line",
 ];
 /** Where a conversation is, so replies aim one step forward (TinderGPT-style stage tracking, read per screenshot). */
 export const STAGES = ["first_comment", "getting_to_know", "building_rapport", "ready_to_ask_out", "making_plans", "reviving", "other"];

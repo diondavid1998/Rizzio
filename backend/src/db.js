@@ -307,7 +307,9 @@ export class Store {
     const replyText = gen && replyIndex != null ? gen.replies[replyIndex]?.text : null;
     const context = gen?.context ?? null;
     if (kind === "edited" && text) this.addExample(userId, text, "edited", context);
-    if (kind === "picked" && replyText) this.addExample(userId, replyText, "picked", context);
+    // A pickup line was asked for on purpose: sending one says nothing about how the user usually texts.
+    const isPickup = gen && replyIndex != null && gen.replies[replyIndex]?.form === "pickup_line";
+    if (kind === "picked" && replyText && !isPickup) this.addExample(userId, replyText, "picked", context);
     if ((kind === "match" || kind === "replied") && (text || replyText)) {
       this.addExample(userId, text || this.lastSentText(userId, generationId) || replyText, "won", context);
     }

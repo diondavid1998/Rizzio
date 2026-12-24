@@ -239,8 +239,9 @@ export function candidatePlan(targets, n = 10) {
 }
 
 /** Turns the settings into the rules the reply model (and the judge) follow. */
-export function renderPersona(persona) {
+export function renderPersona(persona, { pickup = false } = {}) {
   const p = sanitizePersona(persona);
+  if (pickup) return renderPickupPersona(p);
   const s = p.sliders;
   const t = p.toggles;
   const tg = personaTargets(p);
@@ -278,6 +279,36 @@ export function renderPersona(persona) {
     t.mimicMe
       ? "Sound like me is ON: the user's wording, slang, pet phrases, what they notice and how they react come from their voice profile and real messages, but only where a rule above doesn't decide. When their habits and a rule disagree (length, emoji, capitals, questions, humor, flirting, boldness, pace), the rule wins."
       : "Sound like me is OFF: don't copy how the user's messages are worded. Write in a natural voice for someone in their 20s that follows the rules above. Their About you facts still apply.",
+  ];
+  const who = renderWho(p);
+  if (who) parts.unshift(who);
+  return parts.join("\n\n");
+}
+
+/**
+ * Pickup line (picked after Back Tap): the user asked for pickup lines, so only the style rules apply
+ * (emoji, capitals, spice, photos, topics to avoid). Length, question, humor and flirting counts don't.
+ */
+function renderPickupPersona(p) {
+  const s = p.sliders;
+  const t = p.toggles;
+  const tg = personaTargets(p, { firstComment: true });
+  const lines = [
+    t.noEmoji ? "- Emoji: OFF. No emoji at all." : `- Emoji (${s.emoji}/100): ${tg.emoji === 0 ? "no emoji" : few(tg.emoji, "one or two emoji that fit", "no emoji")}.`,
+    `- Polish (${s.polish}/100): ${polishRule(s.polish)}.`,
+    p.goal === "friend"
+      ? "- Goal: just friends. Keep the lines playful and friendly, never romantic or suggestive."
+      : `- Spice (${s.spice}/100): ${s.spice >= 20 ? "a cheeky wink or double meaning is fine in a few, never explicit or crude" : "strictly PG, sweet or silly rather than suggestive"}.`,
+  ];
+  if (t.lowercase) lines.push("- Write in all lowercase.");
+  if (t.noPhotos) lines.push("- Photos are OFF: build the lines on their written prompts and profile text, never their photos or how they look.");
+  if (p.avoid.trim()) lines.push(`- Never bring up: ${p.avoid.trim()}.`);
+  if (p.notes.trim()) lines.push(`- The user's own instructions: ${p.notes.trim()}`);
+  const parts = [
+    "## Persona rules for these pickup lines (the user set these; they override how the user usually texts)",
+    "The user tapped Pickup line, so the No pickup lines setting and the length, question, humor and flirting counts don't apply this time. These still do:",
+    lines.join("\n"),
+    t.mimicMe ? "Sound like me is ON: use the user's slang and how they word things where it fits a pickup line." : "Sound like me is OFF: write in a natural voice for someone in their 20s.",
   ];
   const who = renderWho(p);
   if (who) parts.unshift(who);

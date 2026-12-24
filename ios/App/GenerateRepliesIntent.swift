@@ -63,6 +63,20 @@ struct GenerateRepliesIntent: AppIntent {
     @Parameter(title: "Picked prompt", default: "")
     var pickedHook: String
 
+    /// After a profile: write pickup lines for the photo or prompt instead of ordinary replies.
+    static let pickupLabel = "Pickup line"
+
+    /// A dating profile (a prompt or photo to comment on), not a chat: the only place Pickup line is offered.
+    static func isProfile(mode: RizzMode, looksLike: String?, kind: String? = nil, stage: String? = nil) -> Bool {
+        switch mode {
+        case .prompt: return true
+        case .chat, .draft: return false
+        case .auto:
+            if let kind, !kind.isEmpty { return kind.hasPrefix("profile") || kind == "photo" || stage == "first_comment" }
+            return looksLike == "profile"
+        }
+    }
+
     /// The text box after "Type my own…": where you want the replies to go, in your own words.
     static let ownTakeQuestion = "Where should the replies go? Say it your way, e.g. tease the 9am thing, ask about the dog, suggest tacos"
 
@@ -137,6 +151,8 @@ struct GenerateRepliesIntent: AppIntent {
             var chosenSide: SideChoice? = nil
             var stance: String? = nil
             var instruction = redoNote
+            var pickup = false
+            let offerPickup = Self.isProfile(mode: mode, looksLike: looksLike, kind: quick.read?.kind, stage: quick.read?.stage)
             if !topic.isEmpty, side != .decide {
                 if side == .ask, !options.isEmpty {
                     let isLieGame = topic == "which is the lie"
@@ -145,10 +161,12 @@ struct GenerateRepliesIntent: AppIntent {
                     let title = isLieGame ? "Which one's the lie?" : topic == "how to reply" ? "How should I reply?" : "\(topic.prefix(1).uppercased() + topic.dropFirst()): which side?"
                     BackTapLog.step("waiting for you to pick a side", asking: true)
                     let picked = try await $pickedSide.requestDisambiguation(
-                        among: options.map(\.label) + [typeOwn, decide],
+                        among: options.map(\.label) + (offerPickup ? [Self.pickupLabel] : []) + [typeOwn, decide],
                         dialog: IntentDialog(stringLiteral: title)
                     )
-                    if picked == typeOwn {
+                    if picked == Self.pickupLabel {
+                        pickup = true
+                    } else if picked == typeOwn {
                         // A text box: say in your own words how to tackle it ("agree but tease her about the 9am").
                         BackTapLog.step("waiting for your own take", asking: true)
                         let take = try await $myTake.requestValue(IntentDialog(stringLiteral: Self.ownTakeQuestion))
@@ -161,11 +179,11 @@ struct GenerateRepliesIntent: AppIntent {
                     stance = side.stance
                 }
             }
-            BackTapLog.step("writing replies")
+            BackTapLog.step(pickup ? "writing pickup lines" : "writing replies")
             batch = try await RizzAPI.generateAndStore(
                 mode: mode, tone: pickedTone, jpeg: jpeg, keepScreenshot: true, instruction: instruction, previous: avoid,
                 earlier: earlier, stance: stance, stanceTopic: topic.isEmpty ? nil : topic, side: chosenSide,
-                sideOptions: options, hook: chosenHook, looksLike: looksLike
+                sideOptions: options, hook: chosenHook, looksLike: looksLike, pickup: pickup
             )
             store.clearProfileScreens()
         } else {
@@ -209,11 +227,18 @@ struct GenerateRepliesIntent: AppIntent {
                     // the best replies for each one. Tapping an option switches to those with no new AI request.
                     let firstBatch = batch
                     BackTapLog.step("waiting for you to pick a side", asking: true)
+                    let offerPickup = Self.isProfile(mode: mode, looksLike: looksLike)
                     let picked = try await $pickedSide.requestDisambiguation(
-                        among: options.map(\.label) + [typeOwn, decide],
+                        among: options.map(\.label) + (offerPickup ? [Self.pickupLabel] : []) + [typeOwn, decide],
                         dialog: IntentDialog(stringLiteral: isLieGame ? "Which one's the lie?" : howToReply ? "How should I reply?" : "\(topic.prefix(1).uppercased() + topic.dropFirst()): which side?")
                     )
-                    if picked == typeOwn {
+                    if picked == Self.pickupLabel {
+                        BackTapLog.step("writing pickup lines")
+                        batch = try await RizzAPI.generateAndStore(
+                            mode: mode, tone: pickedTone, jpeg: jpeg, keepScreenshot: true, previous: avoid, earlier: earlier,
+                            hook: chosenHook, looksLike: looksLike, pickup: true
+                        )
+                    } else if picked == typeOwn {
                         // A text box: say in your own words how to tackle it ("agree but tease her about the 9am").
                         BackTapLog.step("waiting for your own take", asking: true)
                         let typed = try await $myTake.requestValue(IntentDialog(stringLiteral: Self.ownTakeQuestion))

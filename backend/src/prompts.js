@@ -125,6 +125,7 @@ Score low when a candidate:
 - Asks a flat yes/no question that invites a one-word answer ("do you like hiking?", "did you have a good weekend?") instead of an open one (5 at most). Asking them out ("free saturday?") is the exception.
 - Is nearly the same idea as a better candidate in the list (score it 2 lower than it would otherwise get).
 
+When the request says the user tapped Pickup line, every candidate is meant to be a pickup line: never mark one down for being a pickup line or cheesy on purpose. Score how specific it is to this profile (a stock line that fits anyone scores 1-3), how clever and original it is, and whether it would make them smile and reply; creepy, crude or about their body scores 1-2.
 A simple, genuine question about one thing on their profile ("what's the best taco spot you'd defend?", "favorite book this year?") is NOT generic: score it on how easy and inviting it is (usually 7-8). When their answer lists several things, a candidate that mentions every item ("tacos and hiking is a wild combo", "do you hike to the taco spot") scores 5 at most, unless it is genuinely the funniest line here: picking one thing up reads far more natural.
 
 When Rizzio's read says what humor they like, a candidate that lands that kind of joke about something specific to them scores high (8-10). One that asks them to be funny ("what makes you laugh?"), explains its own joke, or only talks about or promises a joke without making one ("I'll bring two puns", "I've been saving a pun for you") scores low (3-4).
@@ -326,7 +327,7 @@ export function renderOpenerUsage({ used, never }) {
   return lines.join("\n");
 }
 
-export function renderReplyRequest({ mode, tone, text, draft, hasImage, earlier = 0, current = true, instruction, previous, length, ownRelated, stance, stanceTopic, side, overused, hook, lines, words, plan }) {
+export function renderReplyRequest({ mode, tone, text, draft, hasImage, earlier = 0, current = true, instruction, previous, length, ownRelated, stance, stanceTopic, side, overused, hook, lines, words, plan, pickup = false }) {
   const parts = [];
   if (mode === "auto")
     parts.push(
@@ -370,6 +371,18 @@ export function renderReplyRequest({ mode, tone, text, draft, hasImage, earlier 
   } else if (SIDES[stance]) {
     parts.push(
       `The user picked a side${stanceTopic?.trim() ? ` on "${stanceTopic.trim()}"` : ""}: ${stance.toUpperCase()}. ${stance === "both" ? "Across the 5 messages" : "Every one of the 5 messages takes that side"} (${SIDES[stance]}), in the user's own voice and persona.`,
+    );
+  }
+  if (pickup) {
+    parts.push(
+      [
+        "Pickup lines: the user tapped Pickup line, so this time all 10 candidates are pickup lines, on purpose (this overrides the usual advice against them).",
+        "- Each is an original line built on one specific thing on this profile: the prompt or photo the user picked if there is one, otherwise the best hooks on screen. Play on their exact words, a detail in a photo, their job, their town, their dog, their hot take. A line that would work on anyone, or a famous stock line, is a fail.",
+        "- Mix styles across the 10: a pun or wordplay on their answer, proudly cheesy, smooth and confident, a cute compliment with a wink, a callback to their prompt. Use the \"are you a ... because ...\" shape at most twice.",
+        "- Compliment what they chose to show (their taste, humor, adventures, style, smile, pet), never their body. Charming, never crude or creepy, and nothing a stranger would find too much.",
+        "- One or two sentences, under 150 characters. Don't ask them out.",
+        "- form is \"pickup_line\"; angle names what it plays on or compliments in 2-5 words (\"her golden retriever\", \"the Lisbon photo\", \"pineapple pizza take\"); option is empty.",
+      ].join("\n"),
     );
   }
   if (plan?.length) {

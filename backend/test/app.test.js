@@ -808,6 +808,41 @@ describe("persona", () => {
     assert.match(ai.calls.replies.at(-1).requestText, /chose what to reply to: "Typical Sunday: church at 11"/);
   });
 
+  test("Pickup line: 10 pickup lines by request, No pickup lines bypassed, counts and length skipped", async () => {
+    const orig = ai.generateReplies.bind(ai);
+    ai.generateReplies = async (args) => {
+      ai.calls.replies.push(args);
+      return {
+        context: "Replying to: My most irrational fear: geese",
+        read: { kind: "profile_prompt", stage: "first_comment" },
+        replies: Array.from({ length: 10 }, (_, i) => ({ text: `goose line ${i} is honk-estly the best thing on here`, form: "pickup_line", angle: "the geese fear", option: "" })),
+      };
+    };
+    try {
+      await call("PUT", "/v1/me/persona", { persona: { sliders: { length: 0, curiosity: 100, pace: 100 }, toggles: { noPickupLines: true } } });
+      const r = await call("POST", "/v1/replies", { mode: "prompt", text: "My most irrational fear: geese", pickup: true, length: "phrase" });
+      const sent = ai.calls.replies.at(-1);
+      assert.match(sent.memory, /Persona rules for these pickup lines/);
+      assert.doesNotMatch(sent.memory, /No canned pickup lines/);
+      assert.match(sent.requestText, /the user tapped Pickup line/);
+      assert.doesNotMatch(sent.requestText, /Plan for the 10 candidates|Length for this request/);
+      assert.equal(r.body.replies.length, 5);
+      assert.ok(r.body.replies.every((x) => x.form === "pickup_line"));
+      // No length rewrite (1-5 words) and no questions or plans added by the count fixes.
+      assert.ok(r.body.replies.every((x) => /^goose line \d is honk-estly the best thing on here$/.test(x.text)), JSON.stringify(r.body.replies.map((x) => x.text)));
+      // Sending one isn't learned as an example of how the user usually texts.
+      const before = (await call("GET", "/v1/me")).body.learnedExamples.length;
+      await call("POST", "/v1/feedback", { kind: "picked", generationId: r.body.generationId, replyIndex: 0 });
+      assert.equal((await call("GET", "/v1/me")).body.learnedExamples.length, before);
+      // Without pickup, the setting is back in force.
+      await call("POST", "/v1/replies", { mode: "prompt", text: "My most irrational fear: geese" });
+      assert.match(ai.calls.replies.at(-1).memory, /No canned pickup lines/);
+    } finally {
+      ai.generateReplies = orig;
+      await call("PUT", "/v1/me/persona", { persona: {} });
+    }
+  });
+
   test("keyboard length meter sets how long replies are", async () => {
     await call("POST", "/v1/replies", { mode: "prompt", text: "I love hiking", length: "phrase" });
     assert.match(ai.calls.replies.at(-1).requestText, /Length for this request: a phrase: 1-5 words/);

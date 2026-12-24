@@ -143,8 +143,8 @@ enum OnDeviceAI {
     A pick isn't a fact: when they ask for a favorite, a recommendation or a side, name one specific real one.
     """
 
-    static func personaText(_ persona: Persona, firstComment: Bool, theirWords: Int) -> String {
-        var parts = [persona.rulesText(firstComment: firstComment, theirWords: theirWords)]
+    static func personaText(_ persona: Persona, firstComment: Bool, theirWords: Int, pickup: Bool = false) -> String {
+        var parts = [persona.rulesText(firstComment: firstComment, theirWords: theirWords, pickup: pickup)]
         if let who = persona.whoLine {
             parts.append("- \(who) Write it the way they'd really text the person they're messaging.")
             if persona.me == "man" && persona.into == "women" {
@@ -185,6 +185,16 @@ enum OnDeviceAI {
         return last.joined(separator: " ").split(whereSeparator: \.isWhitespace).count
     }
 
+    /// "Pickup line" picked after Back Tap: the 5 messages are pickup lines built on this profile.
+    static let pickupTask = """
+    The user tapped Pickup line: this time all 5 messages are pickup lines, on purpose. \
+    Each one is original and built on one specific thing on this profile (the prompt or photo the user picked, otherwise the best one): \
+    play on their exact words, a detail in a photo, their job, their town, their dog. Never a famous stock line that fits anyone. \
+    Mix it up: a pun on their answer, proudly cheesy, smooth, a cute compliment with a wink. \
+    Compliment what they chose to show, never their body. Charming, never crude or creepy. Under 150 characters each, and don't ask them out. \
+    Each angle names what the line plays on or compliments, in 2-5 words.
+    """
+
     static func task(mode: RizzMode, tone: Tone) -> String {
         let job: String
         switch mode {
@@ -209,7 +219,8 @@ enum OnDeviceAI {
                         persona: Persona, me: MeResponse?,
                         instruction: String? = nil, previous: [String] = [],
                         length: ReplyLength = .auto, earlier: [Data] = [],
-                        stance: String? = nil, stanceTopic: String? = nil, side: SideChoice? = nil, hook: String? = nil) async throws -> Result {
+                        stance: String? = nil, stanceTopic: String? = nil, side: SideChoice? = nil, hook: String? = nil,
+                        pickup: Bool = false) async throws -> Result {
         if let reason = unavailableReason { throw RizzError.server(reason) }
         var content: [String] = []
         for (i, screen) in earlier.enumerated() {
@@ -220,7 +231,8 @@ enum OnDeviceAI {
         if let text, !text.isEmpty { content.append("Their message or prompt:\n\(text.prefix(2500))") }
         if let draft, !draft.isEmpty { content.append("The user's draft:\n\(draft.prefix(600))") }
         if !previous.isEmpty { content.append("Earlier suggestions (write new ones):\n" + previous.prefix(5).map { "- \($0)" }.joined(separator: "\n")) }
-        if let hint = length.hint { content.append("Length: every message must be \(hint). This overrides the persona's word range.") }
+        if pickup { content.append(pickupTask) }
+        if let hint = length.hint, !pickup { content.append("Length: every message must be \(hint). This overrides the persona's word range.") }
         if let hook, !hook.isEmpty {
             content.append("The user chose what to reply to: \"\(hook)\". All 5 messages reply to that one item only; don't mention any other prompt or photo.")
         }
@@ -244,12 +256,13 @@ enum OnDeviceAI {
         }
         let firstComment = mode == .prompt
         let theirWords = mode == .prompt ? 0 : theirLastWords(screen, text: text)
-        let prompt = [task(mode: mode, tone: tone), personaText(persona, firstComment: firstComment, theirWords: theirWords), styleText(me, mimic: mimic), referenceText, content.joined(separator: "\n\n")]
+        let prompt = [task(mode: mode, tone: tone), personaText(persona, firstComment: firstComment, theirWords: theirWords, pickup: pickup), styleText(me, mimic: mimic), referenceText, content.joined(separator: "\n\n")]
             .filter { !$0.isEmpty }
             .joined(separator: "\n\n")
         #if canImport(FoundationModels)
         if #available(iOS 26.0, *) {
-            let session = LanguageModelSession(instructions: instructions)
+            // Pickup lines were asked for on purpose: drop the usual "no cheesy pickup lines".
+            let session = LanguageModelSession(instructions: pickup ? instructions.replacingOccurrences(of: ", no cheesy pickup lines", with: "") : instructions)
             let response = try await session.respond(to: prompt, generating: GeneratedReplies.self)
             let replies = persona.enforce(response.content.replies.map { Reply(text: $0.text, angle: $0.angle) })
             guard !replies.isEmpty else { throw RizzError.server("Apple Intelligence didn't write anything. Try again.") }
