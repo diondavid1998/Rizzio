@@ -326,7 +326,7 @@ export function renderOpenerUsage({ used, never }) {
   return lines.join("\n");
 }
 
-export function renderReplyRequest({ mode, tone, text, draft, hasImage, earlier = 0, current = true, instruction, previous, length, ownRelated, stance, stanceTopic, side, overused, hook, lines }) {
+export function renderReplyRequest({ mode, tone, text, draft, hasImage, earlier = 0, current = true, instruction, previous, length, ownRelated, stance, stanceTopic, side, overused, hook, lines, words }) {
   const parts = [];
   if (mode === "auto")
     parts.push(
@@ -371,6 +371,10 @@ export function renderReplyRequest({ mode, tone, text, draft, hasImage, earlier 
     parts.push(
       `The user picked a side${stanceTopic?.trim() ? ` on "${stanceTopic.trim()}"` : ""}: ${stance.toUpperCase()}. ${stance === "both" ? "Across the 5 messages" : "Every one of the 5 messages takes that side"} (${SIDES[stance]}), in the user's own voice and persona.`,
     );
+  }
+  if (!LENGTHS[length] && words) {
+    // Worked out in code (Length slider, and Mirror their energy for a pasted chat), so the model needn't.
+    parts.push(`Length for this request: about ${words[0]}-${words[1]} words per message. Aim for it; don't count words, Rizzio adjusts lengths afterwards.`);
   }
   if (LENGTHS[length]) {
     parts.push(`Length for this request: ${LENGTHS[length]}. Every one of the 5 messages must be this long; this overrides the persona's Length rule.`);

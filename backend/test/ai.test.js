@@ -113,3 +113,27 @@ test("profile screenshots: earlier screens come first, the current one last, wit
   await ai.generateReplies({ memory: "m", requestText: "text only" });
   assert.equal(ai.client.calls.at(-1).output_config.effort, "medium");
 });
+
+test("reply writing that runs out of room is retried once with less thinking", async () => {
+  const ai = new ClaudeAI({ apiKey: "x" });
+  const calls = [];
+  const good = JSON.stringify({ context: "c", read: {}, replies: [{ text: "hi", form: "guess", angle: "a", option: "" }] });
+  const create = async (req) => {
+    calls.push(req);
+    return calls.length === 1
+      ? { stop_reason: "max_tokens", content: [{ type: "text", text: '{"context":"c","rea' }] }
+      : { stop_reason: "end_turn", content: [{ type: "text", text: good }] };
+  };
+  ai.client = { messages: { create }, beta: { messages: { create } } };
+  const origWarn = console.warn; console.warn = () => {};
+  try {
+    const out = await ai.generateReplies({ memory: "m", requestText: "r" });
+    assert.equal(out.replies[0].text, "hi");
+    assert.equal(calls.length, 2);
+    assert.equal(calls[0].output_config.effort, "medium");
+    assert.equal(calls[1].output_config.effort, "low");
+    assert.equal(calls[0].max_tokens, 12000);
+  } finally {
+    console.warn = origWarn;
+  }
+});

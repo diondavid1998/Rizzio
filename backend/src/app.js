@@ -305,7 +305,9 @@ export function createApp({ store, ai, appToken, log = console, hourlyLimit = HO
       const savedLines = store.listLines(req.userId).slice(0, 30);
       // A few relevant exchanges from the built-in library, as ideas for angle and flow (not voice).
       const refs = renderInspiration(inspiration([text, draft, instruction].filter(Boolean).join("\n"), { mode: b.mode, limit: b.mode === "draft" ? 3 : 6 }));
-      const requestText = [renderReplyRequest({ mode: b.mode, tone, text, draft, hasImage: !!image || earlier.length > 0, earlier: earlier.length, current: !!image, instruction, previous, length, ownRelated, stance, stanceTopic, side, overused, hook, lines: savedLines }), refs].filter(Boolean).join("\n\n");
+      // The word range the writer aims for (the read isn't in yet: a pasted chat's last message is used for Mirror).
+      const aimWords = personaTargets(persona, { firstComment: b.mode === "prompt", theirWords: b.mode === "chat" || b.mode === "auto" ? wordsIn(lastFromThem(text)) : 0 }).words;
+      const requestText = [renderReplyRequest({ mode: b.mode, tone, text, draft, hasImage: !!image || earlier.length > 0, earlier: earlier.length, current: !!image, instruction, previous, length, ownRelated, stance, stanceTopic, side, overused, hook, lines: savedLines, words: aimWords }), refs].filter(Boolean).join("\n\n");
       // Premium Plus (the app sends X-Rizzio-Tier: plus) is written by the stronger model.
       const plus = req.get("x-rizzio-tier") === "plus";
       const t0 = Date.now();

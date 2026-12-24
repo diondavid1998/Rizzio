@@ -814,7 +814,11 @@ describe("persona", () => {
     await call("POST", "/v1/replies", { mode: "prompt", text: "I love hiking", length: "long" });
     assert.match(ai.calls.replies.at(-1).requestText, /25-50 words/);
     await call("POST", "/v1/replies", { mode: "prompt", text: "I love hiking", length: "auto" });
-    assert.doesNotMatch(ai.calls.replies.at(-1).requestText, /Length for this request/);
+    // Auto: the persona's Length slider decides (35 → 9-14 words), worked out in code.
+    assert.match(ai.calls.replies.at(-1).requestText, /Length for this request: about 9-14 words per message/);
+    // A pasted chat with a 2-word last message pulls it shorter (Mirror their energy).
+    await call("POST", "/v1/replies", { mode: "chat", text: "Me: how was your weekend\nThem: lol good" });
+    assert.match(ai.calls.replies.at(-1).requestText, /about 5-9 words per message/);
   });
 
   test("No emoji toggle: the model is told, and any emoji that slip through are removed", async () => {

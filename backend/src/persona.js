@@ -231,7 +231,7 @@ export function renderPersona(persona) {
   if (p.notes.trim()) rules.push(`- The user's own instructions (follow them in every message): ${p.notes.trim()}`);
   const parts = [
     "## Persona rules (the user set these; they override everything else, including how the user usually texts)",
-    "Each count is out of the 5 messages the user will see. Write the 10 candidates with about twice each count (3 of 5 → 6 of 10), so the best 5 can match exactly.",
+    "Each count is out of the 5 messages the user will see. Across the 10 candidates, write about twice each count (3 of 5 → about 6 of 10) so the best 5 can match. Don't spend long planning or counting: Rizzio picks the 5 and fixes the counts and lengths afterwards.",
     lines.join("\n"),
     rules.join("\n"),
     t.mimicMe

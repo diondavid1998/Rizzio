@@ -151,9 +151,10 @@ const AUTOTUNE_SCHEMA = {
 };
 
 export class AIError extends Error {
-  constructor(message, status = 502) {
+  constructor(message, status = 502, code = null) {
     super(message);
     this.status = status;
+    this.code = code; // "max_tokens": the answer was cut off
   }
 }
 
@@ -231,6 +232,8 @@ export class ClaudeAI {
       throw new AIError(`AI error (400): ${String(lastBadRequest?.message ?? "request rejected").slice(0, 300)}`, 502);
     }
     if (response.stop_reason === "refusal") throw new AIError("The AI declined this one. Try a different screenshot or tone.", 422);
+    // Out of room (usually too much thinking): the answer is cut off, so say so plainly for callers that can retry.
+    if (response.stop_reason === "max_tokens") throw new AIError("The AI's answer was cut off. Try again.", 502, "max_tokens");
     const block = response.content.find((b) => b.type === "text");
     if (!block) throw new AIError("The AI returned nothing.", 502);
     try {
@@ -263,16 +266,27 @@ export class ClaudeAI {
       content.push(ClaudeAI.#image(image));
     }
     content.push({ type: "text", text: requestText });
-    const out = await this.#call({
-      system: [
-        { type: "text", text: REPLY_SYSTEM, cache_control: { type: "ephemeral" } },
-        { type: "text", text: memory, cache_control: { type: "ephemeral" } },
-      ],
-      content,
-      schema: REPLY_SCHEMA,
-      model: plus ? this.plusModel : this.model,
-      effort, // medium: reading who is asking whom for what needs real thinking, even for text-only prompts
-    });
+    const ask = (eff) =>
+      this.#call({
+        system: [
+          { type: "text", text: REPLY_SYSTEM, cache_control: { type: "ephemeral" } },
+          { type: "text", text: memory, cache_control: { type: "ephemeral" } },
+        ],
+        content,
+        schema: REPLY_SCHEMA,
+        model: plus ? this.plusModel : this.model,
+        effort: eff, // medium: reading who is asking whom for what needs real thinking, even for text-only prompts
+        maxTokens: 12000,
+      });
+    let out;
+    try {
+      out = await ask(effort);
+    } catch (err) {
+      // Thought so long the answer got cut off: once more with less thinking (fast, and it fits).
+      if (err?.code !== "max_tokens" || effort === "low") throw err;
+      console.warn("reply writing ran out of room; retrying with low effort");
+      out = await ask("low");
+    }
     return { context: out.context, read: out.read, replies: out.replies.slice(0, CANDIDATES) };
   }
 
