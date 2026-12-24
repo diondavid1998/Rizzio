@@ -141,10 +141,10 @@ struct PersonaView: View {
                 Section {
                     NavigationLink {
                         TestDriveView(persona: persona)
+                            .onAppear { inTestDrive = true }
                     } label: {
                         Label("Test drive these settings", systemImage: "bubble.left.and.bubble.right")
                     }
-                    .simultaneousGesture(TapGesture().onEnded { inTestDrive = true })
                 } footer: {
                     Text("See sample replies with your current settings before you save. Changes also save when you leave this screen.")
                 }
@@ -169,9 +169,14 @@ struct PersonaView: View {
             .onAppear { inTestDrive = false }
             // Leaving without tapping Save keeps your changes: they save on the way out (and if you switch apps).
             .onDisappear {
-                guard hasChanges, !inTestDrive else { return }
+                guard hasChanges else { return }
                 let toSave = persona
-                Task { try? await RizzAPI.savePersona(toSave) }
+                // Wait a moment: if this screen only went under Test drive, Test drive has appeared by then.
+                Task { @MainActor in
+                    try? await Task.sleep(nanoseconds: 700_000_000)
+                    guard !inTestDrive else { return }
+                    try? await RizzAPI.savePersona(toSave)
+                }
             }
             .onChange(of: scenePhase) { phase in
                 if phase == .background, hasChanges, !isSaving { Task { await save() } }
