@@ -61,7 +61,7 @@ export function personaPhrases(persona) {
 }
 
 /** With Never needy on: words that point at their silence ("radio silence", "left me on read"), caught in code. */
-export const CHASING_PHRASES = ["silence", "radio silence", "left me on read", "left on read", "ghosted", "ghosting", "ghost me", "ignored me", "ignoring me", "didn't reply", "didnt reply", "haven't replied", "havent replied", "no reply", "still waiting", "you alive", "sent to spam", "went quiet", "gone quiet", "disappeared on me", "vanished on me"];
+export const CHASING_PHRASES = ["silence", "radio silence", "left me on read", "left on read", "ghosted", "ghosting", "ghost me", "ignored me", "ignoring me", "didn't reply", "didnt reply", "haven't replied", "havent replied", "no reply", "still waiting", "you alive", "sent to spam", "went quiet", "gone quiet", "disappeared on me", "vanished on me", "still owe me", "owe me a reply", "owe me an answer", "not letting this go", "where'd you go", "where did you go", "forgot about me", "forget about me", "earth to"];
 
 /** The "Never mention" topics as phrases to catch in code ("politics, my ex" → politics, my ex, ex). */
 export function avoidPhrases(persona) {

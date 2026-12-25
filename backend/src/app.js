@@ -456,10 +456,11 @@ export function createApp({ store, ai, appToken, log = console, hourlyLimit = HO
     const requestText = [renderReplyRequest({ mode: b.mode, tone, text, draft, hasImage: !!image || earlier.length > 0, earlier: earlier.length, current: !!image, instruction, previous, length: pickup ? null : length, ownRelated, stance, stanceTopic, side, overused, hook, lines: savedLines, words: pickup ? null : aimWords, plan, pickup }), refs].filter(Boolean).join("\n\n");
     const t0 = Date.now();
     // Previews (the eval script) can try another thinking depth, to measure speed against quality.
-    // Profile comments read well with light thinking (fast); chats need more (when to ask, answering questions).
+    // Light thinking: the code plans the mix of the 10, so on Haiku more thinking only added wait (chats measured at
+    // 34 s vs 13 s, with replies as good in a blind read). Premium Plus chats keep medium (not measured on Sonnet).
     // Back Tap sends mode auto, so the phone hints what it saw (bubbles on both sides = chat).
     const looksLikeProfile = b.mode === "prompt" || (b.mode === "auto" && b.looksLike === "profile");
-    const effort = preview && ["low", "medium", "high"].includes(b.effort) ? b.effort : looksLikeProfile ? "low" : "medium";
+    const effort = preview && ["low", "medium", "high"].includes(b.effort) ? b.effort : looksLikeProfile || !plus ? "low" : "medium";
     // Each Claude call's tokens, for previews (input, cache reads and writes, output).
     const meter = [];
     const raw = await ai.generateReplies({ memory, requestText, image, earlier, plus, effort, known, meter });

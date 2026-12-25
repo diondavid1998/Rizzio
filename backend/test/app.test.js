@@ -147,6 +147,15 @@ describe("faster replies", () => {
     assert.equal(writes(), 2);
   });
 
+  test("chats are written with light thinking on Premium; Premium Plus keeps medium", async () => {
+    await call("POST", "/v1/replies", { mode: "chat", text: "Them: so what are you up to this weekend" });
+    assert.equal(ai.calls.replies.at(-1).effort, "low");
+    await call("POST", "/v1/replies", { mode: "chat", text: "Them: so what are you up to this weekend" }, { headers: { "x-rizzio-tier": "plus" } });
+    assert.equal(ai.calls.replies.at(-1).effort, "medium");
+    await call("POST", "/v1/replies", { mode: "prompt", text: "Geese. They know what they did." }, { headers: { "x-rizzio-tier": "plus" } });
+    assert.equal(ai.calls.replies.at(-1).effort, "low");
+  });
+
   test("text-only requests and previews of another persona don't share replies written ahead", async () => {
     ai.readResult = oneHook;
     await call("POST", "/v1/read", { mode: "prompt", text: "My most irrational fear: geese" });
