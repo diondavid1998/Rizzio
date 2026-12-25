@@ -215,7 +215,7 @@ const PLAN_TRAITS = [
  * A line per candidate saying what it does, worked out from the persona's counts (2 of 10 per 1 of 5), so the
  * writer doesn't have to plan the mix itself (that planning made it slow, and sometimes ran out of room).
  */
-export function candidatePlan(targets, n = 10) {
+export function candidatePlan(targets, n = 10, options = []) {
   const slots = Array.from({ length: n }, () => []);
   const emojiSlots = new Set();
   const spread = (k, offset) => Array.from({ length: Math.min(n, k) }, (_, j) => (Math.floor((j * n) / Math.min(n, k)) + offset) % n);
@@ -235,7 +235,9 @@ export function candidatePlan(targets, n = 10) {
     }
   }
   for (const i of spread(Math.min(n, (targets.emoji ?? 0) * 2), 3)) emojiSlots.add(i);
-  return slots.map((s, i) => `${i + 1}. ${[...s, emojiSlots.has(i) ? "one or two emoji" : null].filter(Boolean).join(" · ") || "plain"}`);
+  // The options the user is offered, taken in turn, so each one gets its share of the 10 (ready the moment it's tapped).
+  const option = (i) => (options.length ? `option "${options[i % options.length]}"` : null);
+  return slots.map((s, i) => `${i + 1}. ${[option(i), ...s, emojiSlots.has(i) ? "one or two emoji" : null].filter(Boolean).join(" · ") || "plain"}`);
 }
 
 /** Turns the settings into the rules the reply model (and the judge) follow. */

@@ -1,5 +1,5 @@
 import express from "express";
-import { timingSafeEqual } from "node:crypto";
+import { createHash, timingSafeEqual } from "node:crypto";
 import { AIError } from "./ai.js";
 import { PROFILE_RULES, SIGNAL_KINDS } from "./db.js";
 import { randomUUID } from "node:crypto";
@@ -228,6 +228,118 @@ export function createApp({ store, ai, appToken, log = console, hourlyLimit = HO
    * Back Tap shows its first question right away, then writes the replies once for the choice made,
    * so no single wait is long enough for iOS to drop the shortcut.
    */
+  // ---- Faster replies: read the screen once, and write while the user picks ----
+  // Back Tap reads the screen first (a few seconds), asks how to reply, then asks for replies. The read is kept for a
+  // few minutes so the writing reuses it instead of reading the screenshot again, and right after the read the
+  // replies are written ahead ("Let Rizzio decide", with every offered option covered). When the user's pick matches,
+  // the replies are ready or nearly so. All in memory: a restart only loses the head start.
+  const READ_TTL_MS = 10 * 60 * 1000;
+  const AHEAD_TTL_MS = 5 * 60 * 1000;
+  const reads = new Map(); // `${userId}|${screen}` → { at, raw: { context, read } }
+  const ahead = new Map(); // userId → { key, at, job, done, out }
+  const prune = (map, ttl) => {
+    const now = Date.now();
+    for (const [k, v] of map) if (now - v.at > ttl) map.delete(k);
+    while (map.size > 500) map.delete(map.keys().next().value);
+  };
+  /** One screenshot (with any copied text), for one prompt or photo, in one mode. Screenshots only. */
+  const screenKey = (b) => {
+    if (!b.image || typeof b.image.data !== "string") return null;
+    return createHash("sha1").update(b.image.data).update("\0" + (str(b.text, 8000) ?? "") + "\0" + (str(b.hook, 200) ?? "") + "\0" + b.mode).digest("hex");
+  };
+  function rememberRead(userId, b, raw) {
+    const key = screenKey(b);
+    if (!key) return;
+    prune(reads, READ_TTL_MS);
+    reads.set(`${userId}|${key}`, { at: Date.now(), raw: structuredClone({ context: raw.context, read: raw.read }) });
+  }
+  /** The quick read of this same screen, if there was one in the last few minutes. */
+  function knownRead(userId, b) {
+    if (b.mode === "draft" || b.draft || b.earlierImages?.length) return null;
+    const key = screenKey(b);
+    const hit = key ? reads.get(`${userId}|${key}`) : null;
+    return hit && Date.now() - hit.at <= READ_TTL_MS ? structuredClone(hit.raw) : null;
+  }
+  /** The persona a request is written with: a preview (Test drive, the eval scripts) can try unsaved settings. */
+  const requestPersona = (userId, b) => (b.preview === true && b.persona ? sanitizePersona(b.persona) : sanitizePersona(store.getPersona(userId)));
+  /** Everything that must match for replies written ahead to be the ones asked for, except the option picked. */
+  const aheadKey = (userId, b, plus) => {
+    const length = str(b.length, 20);
+    const previous = Array.isArray(b.previous) ? b.previous.filter((t) => typeof t === "string").slice(0, 10).map((t) => t.slice(0, 300)) : [];
+    const preview = b.preview === true;
+    return JSON.stringify([
+      screenKey(b), b.mode, str(b.tone, 40) || "me", KEYBOARD_LENGTHS[length] ? length : null, previous, str(b.instruction, 300) || null,
+      b.looksLike ?? null, plus, preview, preview ? b.effort ?? null : null, requestPersona(userId, b),
+    ]);
+  };
+  /** Starts writing "Let Rizzio decide" for this screen in the background (one per user; a new screen replaces it). */
+  function writeAhead(userId, b, plus) {
+    const body = { mode: b.mode, image: b.image, text: b.text, hook: b.hook, looksLike: b.looksLike, tone: b.tone, length: b.length, previous: b.previous, instruction: b.instruction };
+    if (b.preview === true) Object.assign(body, { preview: true, persona: b.persona, effort: b.effort });
+    if (!screenKey(body)) return;
+    const key = aheadKey(userId, body, plus);
+    prune(ahead, AHEAD_TTL_MS);
+    if (ahead.get(userId)?.key === key) return;
+    const known = knownRead(userId, body);
+    // Options the plan gives 3+ of the 10 drafts (all of them when there are up to 3): worth waiting for when tapped.
+    const labels = (known?.read?.sides ?? []).map((o) => o.label);
+    const covers = new Set(labels.filter((_, i) => Math.floor((10 - i - 1) / labels.length) + 1 >= 3));
+    const entry = { key, at: Date.now(), done: false, out: null, covers };
+    entry.job = composeReplies(userId, body, { plus, known })
+      .then((out) => (entry.out = out))
+      .catch((err) => {
+        log.error?.(`writing ahead failed: ${err.message}`);
+        return null;
+      })
+      .finally(() => {
+        entry.done = true;
+      });
+    ahead.set(userId, entry);
+  }
+  /** A set written ahead, as the answer to this request: the whole set, or one option's ready set. */
+  function fromAhead(out, side) {
+    const copy = structuredClone(out);
+    copy.timings = { ...copy.timings, ahead: true };
+    if (!side) return copy;
+    return { ...copy, result: { ...copy.result, replies: copy.bySide[side.label] }, bySide: {}, side };
+  }
+  /**
+   * The replies for a request: from the set written ahead when it answers it ("Let Rizzio decide" takes the set; an
+   * option takes its ready set of 3+), otherwise written now, reusing the quick read. A typed take, Pickup line or a
+   * changed setting is always written now.
+   */
+  async function answerReplies(userId, b, plus) {
+    const writeNow = () => composeReplies(userId, b, { plus, known: knownRead(userId, b) });
+    const entry = ahead.get(userId);
+    const usable =
+      entry && Date.now() - entry.at <= AHEAD_TTL_MS && b.speculative !== true && b.pickup !== true && !b.stance && !b.draft && !b.earlierImages?.length && entry.key === aheadKey(userId, b, plus);
+    if (!usable) return writeNow();
+    // Used once: asking again for the same screen (a redo) gets new replies.
+    ahead.delete(userId);
+    const side = b.side && typeof b.side === "object" && str(b.side.label, 60) ? { label: str(b.side.label, 60), how: str(b.side.how, 200) ?? "" } : null;
+    const ready = (out) => out && (!side || out.bySide?.[side.label]?.length >= 3);
+    if (!side) {
+      // Let Rizzio decide: the set written ahead is the answer, even if it's still being written.
+      const out = await entry.job;
+      return ready(out) ? fromAhead(out, null) : writeNow();
+    }
+    if (entry.done) return ready(entry.out) ? fromAhead(entry.out, side) : writeNow();
+    // Still being written: wait for it if the plan gave this option enough drafts, otherwise write it now.
+    if (!entry.covers.has(side.label)) return writeNow();
+    const out = await entry.job;
+    return ready(out) ? fromAhead(out, side) : writeNow();
+  }
+
+  /** The persona, voice and history part of every reply prompt: the same for the quick read and the writing. */
+  function replyMemory(userId, persona, { pickup = false } = {}) {
+    const user = store.getUser(userId);
+    const best = store.bestExamples(userId, 25, { ownWordsOnly: true });
+    const ownAll = store.listExamples(userId).filter((e) => !AI_WRITTEN.has(e.source)).map((e) => e.text);
+    const sentLately = store.listExamples(userId, "picked").slice(-SENT_SHOWN).reverse();
+    const mimic = persona.toggles.mimicMe;
+    return [renderPersona(persona, { pickup }), renderMemory(user, best, { mimic }), mimic ? renderSent(sentLately) : "", mimic ? renderOpenerUsage(openerUsage(ownAll)) : "", renderChoices(store.getChoices(userId))].filter(Boolean).join("\n\n");
+  }
+
   app.post("/v1/read", rateLimit, async (req, res, next) => {
     try {
       const b = req.body ?? {};
@@ -237,13 +349,14 @@ export function createApp({ store, ai, appToken, log = console, hourlyLimit = HO
       const hook = str(b.hook, 200);
       if (!image && !text?.trim()) return res.status(400).json({ error: "Send an image or text." });
       if (!ai.readScreen) return res.status(501).json({ error: "Quick read isn't available on this server." });
-      const persona = sanitizePersona(store.getPersona(req.userId));
-      const mimic = persona.toggles.mimicMe;
-      const memory = [renderPersona(persona), renderMemory(store.getUser(req.userId), store.bestExamples(req.userId, 25, { ownWordsOnly: true }), { mimic }), renderChoices(store.getChoices(req.userId))].filter(Boolean).join("\n\n");
+      const persona = requestPersona(req.userId, b);
+      // The same memory as the writing step, so the writing reads it from the cache this call fills.
+      const memory = replyMemory(req.userId, persona);
       const requestText =
         renderReplyRequest({ mode: b.mode, tone: "me", text, hasImage: !!image, current: !!image, hook }) +
         "\n\nFor now only read: fill in read and context. The replies are written in a second step, after the user picks how to reply.";
-      const raw = await ai.readScreen({ memory, requestText, image, plus: req.get("x-rizzio-tier") === "plus" });
+      const plus = req.get("x-rizzio-tier") === "plus";
+      const raw = await ai.readScreen({ memory, requestText, image, plus });
       normalizeRead(raw, { persona, hook, text, mode: b.mode });
       // A profile prompt read as a hot take or a statement is still a profile: say so, so the app offers Pickup line.
       if (raw.read) {
@@ -254,240 +367,282 @@ export function createApp({ store, ai, appToken, log = console, hourlyLimit = HO
         if (profile && b.mode !== "chat") raw.read.stage = "first_comment";
       }
       res.json({ context: raw.context, read: raw.read });
+      // Kept for the writing step (no second read), and the replies start being written while the user picks.
+      rememberRead(req.userId, b, raw);
+      if (b.ahead !== false && b.mode !== "draft") {
+        // Several prompts and photos on screen: Back Tap asks which one first, unless the phone says it won't.
+        const asksWhich = !b.hook && (raw.read?.visible_hooks ?? []).filter((h) => String(h ?? "").trim()).length >= 2 && b.askWhich !== false;
+        if (!asksWhich) writeAhead(req.userId, b, plus);
+      }
     } catch (err) {
       next(err);
     }
   });
+
+  /**
+   * Start writing the replies for a screen that was just read, before they're asked for: Back Tap calls this after
+   * "Let Rizzio pick" (which prompt), so the replies are written while the user picks how to reply.
+   */
+  app.post("/v1/prepare", rateLimit, (req, res) => {
+    const b = req.body ?? {};
+    if (!MODES.includes(b.mode) || b.mode === "draft") return res.status(400).json({ error: "mode must be auto, prompt or chat." });
+    if (!knownRead(req.userId, b)) return res.status(409).json({ error: "Read the screen first." });
+    writeAhead(req.userId, b, req.get("x-rizzio-tier") === "plus");
+    res.status(202).json({ ok: true });
+  });
+
+  /**
+   * Writes the replies for one request (the AI part) without saving anything. The route saves what it sends, and a
+   * set written ahead (while the user picks in Back Tap) is saved only if it's the one used.
+   */
+  async function composeReplies(userId, b, { plus = false, known = null } = {}) {
+    const image = parseImage(b.image);
+    // Recent screenshots of the same profile (the user scrolled and Back Tapped again), oldest first.
+    // They also come with copied text, so a copied prompt is read knowing who the person is.
+    const earlier = Array.isArray(b.earlierImages) ? b.earlierImages.slice(image ? -3 : -4).map(parseImage) : [];
+    const text = str(b.text, 8000);
+    const draft = str(b.draft, 2000);
+    const tone = str(b.tone, 40) || "me";
+    // Follow-ups from the keyboard's chat: "make it about the dog", "shorter", "use the 2nd prompt".
+    const instruction = str(b.instruction, 300);
+    const length = str(b.length, 20); // keyboard length meter: phrase / short / medium / long (anything else = persona)
+    const stance = ["for", "against", "neutral", "both"].includes(b.stance) ? b.stance : null; // keyboard "Pick a side"
+    const stanceTopic = str(b.stanceTopic, 120);
+    const hook = str(b.hook, 200); // the prompt or photo the user chose to reply to
+    // A side the model offered for this take ("Team 11am"), picked in the Back Tap popup or the keyboard.
+    const side = b.side && typeof b.side === "object" && str(b.side.label, 60)
+      ? { label: str(b.side.label, 60), how: str(b.side.how, 200) ?? "" }
+      : null;
+    // "Pickup line" picked after Back Tap: 10 pickup lines for this profile, the best 5 shown.
+    const pickup = b.pickup === true && b.mode !== "draft";
+    const previous = Array.isArray(b.previous) ? b.previous.filter((t) => typeof t === "string").slice(0, 10).map((t) => t.slice(0, 300)) : [];
+    if (!image && !earlier.length && !text?.trim() && !draft?.trim()) throw new AIError("Send an image, text, or draft.", 400);
+
+    // A preview (the app's Test drive) can try unsaved slider settings and isn't saved or learned from.
+    const preview = b.preview === true;
+    const persona = requestPersona(userId, b);
+    // Asked for on purpose, so the No pickup lines setting doesn't block them.
+    if (pickup) persona.toggles = { ...persona.toggles, noPickupLines: false };
+    const best = store.bestExamples(userId, 25, { ownWordsOnly: true });
+    // How the user really uses "wait", "ngl", "lowkey"... from all of their own messages.
+    const openers = openerUsage(store.listExamples(userId).filter((e) => !AI_WRITTEN.has(e.source)).map((e) => e.text));
+    // The persona rules come first and win; "Sound like me" off leaves out the user's own messages and habits.
+    const mimic = persona.toggles.mimicMe;
+    // The same as the quick read's, so the writing reuses its cached copy.
+    const memory = replyMemory(userId, persona, { pickup });
+    // Remember how the user chose to tackle this one: the side they picked, or their own typed take.
+    const TAKE = "Reply the way the user wants to tackle it: ";
+    const take = instruction?.startsWith(TAKE) ? instruction.slice(TAKE.length).replace(/\. All 5 messages follow this\.$/, "").trim() : null;
+    // Instant side answers write every option ahead of time; only the one the user taps is their choice (POST /v1/choice).
+    const speculative = b.speculative === true;
+    // The user's own messages most related to this one (beyond the 25 always shown), so wording follows how they talk about it.
+    const shown = new Set(best.map((e) => e.text));
+    const own = store.listExamples(userId).filter((e) => !AI_WRITTEN.has(e.source) && !shown.has(e.text)).map((e) => e.text);
+    const ownRelated = mimic ? related([text, draft].filter(Boolean).join("\n"), own, 8) : [];
+    // Catchphrases Rizzio keeps writing that the user never says ("that's a bold pick"): steer away from them.
+    const overused = overusedPhrases(store.history(userId, 20).map((g) => g.replies.map((r) => r.text)), [...own, ...shown]);
+    // The user's saved lines (their proven openers), offered word for word when one fits.
+    const savedLines = store.listLines(userId).slice(0, 30);
+    // A few relevant exchanges from the built-in library, as ideas for angle and flow (not voice).
+    const refs = renderInspiration(inspiration([text, draft, instruction].filter(Boolean).join("\n"), { mode: b.mode, limit: b.mode === "draft" ? 3 : 6 }));
+    // The word range the writer aims for (the read isn't in yet: a pasted chat's last message is used for Mirror).
+    const aim = personaTargets(persona, { firstComment: b.mode === "prompt", theirWords: b.mode === "chat" || b.mode === "auto" ? wordsIn(lastFromThem(text)) : 0 });
+    const aimWords = aim.words;
+    // A draft keeps the user's own message, so it gets no plan; a typed take or a picked side still does.
+    // Pickup lines get neither: the counts and word range don't apply to them.
+    // With the quick read reused and no option picked, the plan also spreads the offered options over the 10.
+    const offered = !side?.label && !stance && !pickup ? (known?.read?.sides ?? []).map((o) => o.label) : [];
+    const plan = b.mode === "draft" || pickup ? null : candidatePlan(aim, 10, offered);
+    const requestText = [renderReplyRequest({ mode: b.mode, tone, text, draft, hasImage: !!image || earlier.length > 0, earlier: earlier.length, current: !!image, instruction, previous, length: pickup ? null : length, ownRelated, stance, stanceTopic, side, overused, hook, lines: savedLines, words: pickup ? null : aimWords, plan, pickup }), refs].filter(Boolean).join("\n\n");
+    const t0 = Date.now();
+    // Previews (the eval script) can try another thinking depth, to measure speed against quality.
+    // Profile comments read well with light thinking (fast); chats need more (when to ask, answering questions).
+    // Back Tap sends mode auto, so the phone hints what it saw (bubbles on both sides = chat).
+    const looksLikeProfile = b.mode === "prompt" || (b.mode === "auto" && b.looksLike === "profile");
+    const effort = preview && ["low", "medium", "high"].includes(b.effort) ? b.effort : looksLikeProfile ? "low" : "medium";
+    // Each Claude call's tokens, for previews (input, cache reads and writes, output).
+    const meter = [];
+    const raw = await ai.generateReplies({ memory, requestText, image, earlier, plus, effort, known, meter });
+    const timings = { generateMs: Date.now() - t0 };
+    // "saved_line" means one of the user's own saved lines: it's sent word for word and skips the persona clean-ups.
+    // A candidate the model labels that way without matching one of them is an ordinary reply.
+    raw.replies = (raw.replies ?? []).map((r) => (r.form === "saved_line" && !closestLine(r.text, savedLines) ? { ...r, form: "hook" } : r));
+    // Ways to reply offered without a take to agree or disagree with (a boundary, what they want from the user):
+    // give them a topic anyway, so the app still asks which way to go.
+    // The user is asked how to reply after every screenshot: make sure there are options and a topic.
+    normalizeRead(raw, { persona, hook, text, mode: b.mode });
+    const ownText = [...own, ...shown].join("\n");
+    // A comment on a profile (a prompt or a photo), not a chat: Hinge's 150-character limit, no "ok but" out of nowhere.
+    const kind = String(raw.read?.kind ?? "");
+    const firstComment = b.mode === "prompt" || kind.startsWith("profile") || kind === "photo" || raw.read?.stage === "first_comment";
+    const theirTake = kind !== "photo" && Boolean(raw.read?.side_topic?.trim()) && raw.read.side_topic !== "how to reply";
+    const pivot = (r) => {
+      const p = firstComment && r.form !== "saved_line" ? pivotOpener(r.text, { take: theirTake }) : null;
+      return p ? [p] : [];
+    };
+    // "Never mention" topics are caught in code too, even ones the user has said themselves.
+    // Never needy, when it went quiet (the read says reviving, or the user sent the last message): no pointing at the silence.
+    const wentQuiet = raw.read?.stage === "reviving" || /^me:/i.test(String(text ?? "").trim().split("\n").filter((l) => /^(me|them):/i.test(l.trim())).at(-1)?.trim() ?? "");
+    const chasing = persona.toggles.noDoubleText && wentQuiet ? CHASING_PHRASES : [];
+    const banned = [...new Set([...[...STOCK_PHRASES, ...personaPhrases(persona), ...overused, ...(mimic ? openers.never : [])].filter((p) => phrasesIn(ownText, [p]).length === 0), ...avoidPhrases(persona), ...chasing])];
+    // What the 5 shown replies should look like: the word range and how many ask, joke, flirt... (the sliders).
+    const theirWords = wordsIn(raw.read?.their_last) || (b.mode === "chat" || b.mode === "auto" ? wordsIn(lastFromThem(text)) : 0);
+    const targets = personaTargets(persona, { firstComment, stage: raw.read?.stage, theirWords, length: KEYBOARD_LENGTHS[length] ?? null });
+    // Write many, show the best: a judge scores every candidate (misread, generic, invented facts, not the user),
+    // stock phrases cost points, and the user's learned taste nudges the order. Weak ones are dropped.
+    let scores = null;
+    let judgeError = null;
+    if (ai.judgeReplies && raw.replies.length >= 3) {
+      try {
+        const tj = Date.now();
+        scores = await ai.judgeReplies({ memory, requestText, read: raw.read, texts: raw.replies.map((r) => r.text), image, plus, meter });
+        timings.judgeMs = Date.now() - tj;
+      } catch (err) {
+        judgeError = err.message;
+        log.error?.(`judging replies failed: ${err.message}`); // fall back to the model's own order
+      }
+    }
+    const candidates = raw.replies;
+    const candidateFlags = candidates.map((r) => [...phrasesIn(r.text, banned), ...pivot(r)]);
+    const taste = store.getTaste(userId);
+    const wantJoke = Boolean(raw.read?.her_humor?.trim());
+    raw.replies = choose(candidates, { scores, flags: candidateFlags, taste, wantJoke, targets: pickup ? null : targets });
+    // Instant side answers at no extra cost: the candidates already cover every option, tagged with it.
+    // For each option with 3+ clean ones, the judge's best are kept as their own set, ready for when the user taps it.
+    const bySide = {};
+    // Any instruction (a redo, "shorter", a typed take) shapes every candidate, so the per-side sets still fit it.
+    if (scores && !side?.label && !stance && !pickup) {
+      for (const o of raw.read?.sides ?? []) {
+        const idx = candidates
+          .map((_, i) => i)
+          .filter((i) => candidates[i].option === o.label && !candidateFlags[i].length && (!firstComment || candidates[i].text.length <= HINGE_CHAR_LIMIT));
+        if (idx.length < 3) continue;
+        const replies = enforcePersona(persona, choose(idx.map((i) => candidates[i]), { scores: idx.map((i) => scores[i]), taste, wantJoke, targets }));
+        bySide[o.label] = replies; // saved (hidden) when the set is sent
+      }
+    }
+    // Safety net: a shown reply that still uses a stock or overused phrase the user never says is rewritten once.
+    const flagged = raw.replies.map((r) => [...phrasesIn(r.text, banned), ...pivot(r)]);
+    // An opener ("lol", "wait", "ok but"...) in more than 2 of the 5 reads like a tic: drop it from the extra ones.
+    for (const o of OPENERS) {
+      const withIt = raw.replies.map((r, i) => (phrasesIn(r.text, [o]).length ? i : -1)).filter((i) => i >= 0);
+      for (const i of withIt.slice(2)) flagged[i].push(o);
+    }
+    const bad = flagged.map((found, i) => [i, [...new Set(found)]]).filter(([, found]) => found.length);
+    const rewriteStock = async () => {
+      if (!bad.length || !ai.rewriteWithout) return;
+      try {
+        const fixed = await ai.rewriteWithout({ plus, memory, meter, texts: bad.map(([i]) => raw.replies[i].text), phrases: [...new Set(bad.flatMap(([, f]) => f))] });
+        bad.forEach(([i], k) => { if (typeof fixed[k] === "string" && fixed[k].trim()) raw.replies[i] = { ...raw.replies[i], text: fixed[k].trim() }; });
+      } catch (err) {
+        log.error?.(`rewrite without stock phrases failed: ${err.message}`); // keep the originals
+      }
+    };
+    // Persona fixes the picking couldn't make: a reply outside the Length range is rewritten to fit,
+    // a profile comment over Hinge's 150 characters is shortened, and replies get emoji added (or removed)
+    // until as many carry one as the Emoji slider says. Saved lines are the user's own words: never touched.
+    const [lo, hi] = targets.words;
+    const lengthFix = (r) => {
+      const w = wordsIn(r.text);
+      if (!pickup && (w < lo - 1 || w > hi + 1)) return `make it ${lo}-${hi} words (it has ${w})${firstComment ? ", under 150 characters" : ""}`;
+      if (firstComment && r.text.length > HINGE_CHAR_LIMIT) return "shorten it to under 150 characters";
+      return null;
+    };
+    const fixes = raw.replies.map((r) => (r.form === "saved_line" ? [] : [lengthFix(r)].filter(Boolean)));
+    const withEmoji = raw.replies.map((r) => EMOJI.test(r.text));
+    let emojiShort = targets.emoji - withEmoji.filter(Boolean).length;
+    for (let i = raw.replies.length - 1; i >= 0 && emojiShort < 0; i--) {
+      if (withEmoji[i] && raw.replies[i].form !== "saved_line") { raw.replies[i] = { ...raw.replies[i], text: stripEmoji(raw.replies[i].text) }; emojiShort++; }
+    }
+    for (let i = 0; i < raw.replies.length && emojiShort > 0; i++) {
+      if (!withEmoji[i] && raw.replies[i].form !== "saved_line") { fixes[i].push("add one or two emoji that fit"); emojiShort--; }
+    }
+    // Counts the picking couldn't reach (too few candidates of that kind): a question, a plan to meet or asking
+    // for a number is added to, or taken out of, a few of the lowest-ranked replies. Not for rewrites of a draft.
+    if (scores && b.mode !== "draft" && !pickup) {
+      const has = (i, t) => (t === "question" ? raw.replies[i].traits?.includes(t) || looksLikeQuestion(raw.replies[i].text) : Boolean(raw.replies[i].traits?.includes(t)));
+      for (const [trait, how] of Object.entries(COUNT_FIXES)) {
+        const want = targets.counts[trait];
+        // "Ask me anything" prompts: every reply asks, whatever the Questions slider says.
+        if (!want || (trait === "question" && raw.read?.kind === "profile_wants_from_user")) continue;
+        const shown = raw.replies.map((_, i) => i);
+        const n = shown.filter((i) => has(i, trait)).length;
+        const editable = shown.filter((i) => raw.replies[i].form !== "saved_line").reverse(); // lowest-ranked first
+        if (n < want[0]) editable.filter((i) => !has(i, trait)).slice(0, want[0] - n).forEach((i) => fixes[i].push(how.add));
+        if (n > want[1]) editable.filter((i) => has(i, trait)).slice(0, n - want[1]).forEach((i) => fixes[i].push(how.remove));
+      }
+    }
+    const runFixes = async (list) => {
+      if (!list.length || !ai.fixTexts) return;
+      try {
+        const fixed = await ai.fixTexts({ plus, memory, meter, items: list.map(([i, f]) => ({ text: raw.replies[i].text, fix: f.join("; ") })) });
+        list.forEach(([i], k) => { if (typeof fixed[k] === "string" && fixed[k].trim()) raw.replies[i] = { ...raw.replies[i], text: fixed[k].trim() }; });
+      } catch (err) {
+        log.error?.(`persona fixes failed: ${err.message}`); // keep the originals
+      }
+    };
+    // The two rewrites run side by side; a reply that needs both gets its persona fix after the stock-phrase one.
+    const badSet = new Set(bad.map(([i]) => i));
+    const tf = Date.now();
+    await Promise.all([rewriteStock(), runFixes(fixes.map((f, i) => [i, f]).filter(([i, f]) => f.length && !badSet.has(i)))]);
+    await runFixes(
+      [...badSet]
+        // The length note is worked out again on the rewritten text; the other notes carry over.
+        .map((i) => [i, [lengthFix(raw.replies[i]), ...fixes[i].filter((f) => !/^(make it \d|shorten it)/.test(f))].filter(Boolean)])
+        .filter(([i, f]) => f.length && raw.replies[i].form !== "saved_line"),
+    );
+    timings.fixMs = Date.now() - tf;
+    // Hinge comments are capped at 150 characters: shorten any profile comment that's over.
+    const tooLong = firstComment ? raw.replies.map((r, i) => [i, r.text]).filter(([, t]) => t.length > HINGE_CHAR_LIMIT) : [];
+    if (tooLong.length && ai.rewriteTexts) {
+      try {
+        const short = await ai.rewriteTexts({
+          plus,
+          memory,
+          meter,
+          texts: tooLong.map(([, t]) => t),
+          instruction: `Shorten each of these Hinge comments to under ${HINGE_CHAR_LIMIT} characters, keeping the idea, the voice and the question if there is one.`,
+        });
+        tooLong.forEach(([i], k) => { if (typeof short[k] === "string" && short[k].trim()) raw.replies[i] = { ...raw.replies[i], text: short[k].trim() }; });
+      } catch (err) {
+        log.error?.(`shortening long comments failed: ${err.message}`);
+      }
+    }
+    // A saved line goes out exactly as the user saved it, even if the model changed a word.
+    raw.replies = raw.replies.map((r) => (r.form === "saved_line" ? { ...r, text: closestLine(r.text, savedLines) ?? r.text } : r));
+    // Persona clean-ups (lowercase, no emoji...) don't touch a saved line: it's already the user's own wording.
+    const result = { ...raw, replies: enforcePersona(persona, raw.replies).map((r, i) => (raw.replies[i].form === "saved_line" ? { ...r, text: raw.replies[i].text } : r)) };
+    timings.usage = meter;
+    return { result, bySide, timings, judgeError, preview, speculative, side, take, tone };
+  }
+
+  /** Saves the replies being sent (and any ready per-option sets) and builds the response. */
+  function saveReplies(userId, b, out) {
+    const { result, timings, judgeError, preview, speculative, side, take, tone } = out;
+    if (!preview && !speculative && (side?.label || take)) store.recordChoice(userId, { side: side?.label, take });
+    const bySide = {};
+    for (const [label, replies] of Object.entries(out.bySide ?? {})) {
+      bySide[label] = { generationId: preview ? null : store.saveGeneration(userId, { mode: b.mode, tone, context: result.context, replies }, { hidden: true }), replies };
+    }
+    const generationId = preview ? null : store.saveGeneration(userId, { mode: b.mode, tone, ...result });
+    // A chat screenshot: if it shows one of Rizzio's earlier lines got an answer, learn from that real result.
+    const outcomes = !preview && !speculative && result.read?.transcript?.length ? recordOutcomes(userId, result.read.transcript, generationId) : [];
+    if (result.read) delete result.read.transcript;
+    // Previews (Test drive, the eval script) also say if the judge failed, to make that visible.
+    return { generationId, ...result, ...(Object.keys(bySide).length ? { bySide } : {}), ...(outcomes.length ? { outcomes } : {}), ...(preview ? { timings, ...(judgeError ? { judgeError } : {}) } : {}) };
+  }
 
   /** Write 5 replies in the user's voice. */
   app.post("/v1/replies", rateLimit, async (req, res, next) => {
     try {
       const b = req.body ?? {};
       if (!MODES.includes(b.mode)) return res.status(400).json({ error: "mode must be auto, prompt, chat or draft." });
-      const image = parseImage(b.image);
-      // Recent screenshots of the same profile (the user scrolled and Back Tapped again), oldest first.
-      // They also come with copied text, so a copied prompt is read knowing who the person is.
-      const earlier = Array.isArray(b.earlierImages) ? b.earlierImages.slice(image ? -3 : -4).map(parseImage) : [];
-      const text = str(b.text, 8000);
-      const draft = str(b.draft, 2000);
-      const tone = str(b.tone, 40) || "me";
-      // Follow-ups from the keyboard's chat: "make it about the dog", "shorter", "use the 2nd prompt".
-      const instruction = str(b.instruction, 300);
-      const length = str(b.length, 20); // keyboard length meter: phrase / short / medium / long (anything else = persona)
-      const stance = ["for", "against", "neutral", "both"].includes(b.stance) ? b.stance : null; // keyboard "Pick a side"
-      const stanceTopic = str(b.stanceTopic, 120);
-      const hook = str(b.hook, 200); // the prompt or photo the user chose to reply to
-      // A side the model offered for this take ("Team 11am"), picked in the Back Tap popup or the keyboard.
-      const side = b.side && typeof b.side === "object" && str(b.side.label, 60)
-        ? { label: str(b.side.label, 60), how: str(b.side.how, 200) ?? "" }
-        : null;
-      // "Pickup line" picked after Back Tap: 10 pickup lines for this profile, the best 5 shown.
-      const pickup = b.pickup === true && b.mode !== "draft";
-      const previous = Array.isArray(b.previous) ? b.previous.filter((t) => typeof t === "string").slice(0, 10).map((t) => t.slice(0, 300)) : [];
-      if (!image && !earlier.length && !text?.trim() && !draft?.trim()) return res.status(400).json({ error: "Send an image, text, or draft." });
-
-      const user = store.getUser(req.userId);
-      // A preview (the app's Test drive) can try unsaved slider settings and isn't saved or learned from.
-      const preview = b.preview === true;
-      const persona = preview && b.persona ? sanitizePersona(b.persona) : sanitizePersona(store.getPersona(req.userId));
-      // Asked for on purpose, so the No pickup lines setting doesn't block them.
-      if (pickup) persona.toggles = { ...persona.toggles, noPickupLines: false };
-      const best = store.bestExamples(req.userId, 25, { ownWordsOnly: true });
-      // How the user really uses "wait", "ngl", "lowkey"... from all of their own messages.
-      const ownAll = store.listExamples(req.userId).filter((e) => !AI_WRITTEN.has(e.source)).map((e) => e.text);
-      const openers = openerUsage(ownAll);
-      // The replies they sent lately: what they go for, now that sending is the main thing they mark.
-      const sentLately = store.listExamples(req.userId, "picked").slice(-SENT_SHOWN).reverse();
-      // The persona rules come first and win; "Sound like me" off leaves out the user's own messages and habits.
-      const mimic = persona.toggles.mimicMe;
-      const memory = [renderPersona(persona, { pickup }), renderMemory(user, best, { mimic }), mimic ? renderSent(sentLately) : "", mimic ? renderOpenerUsage(openers) : "", renderChoices(store.getChoices(req.userId))].filter(Boolean).join("\n\n");
-      // Remember how the user chose to tackle this one: the side they picked, or their own typed take.
-      const TAKE = "Reply the way the user wants to tackle it: ";
-      const take = instruction?.startsWith(TAKE) ? instruction.slice(TAKE.length).replace(/\. All 5 messages follow this\.$/, "").trim() : null;
-      // Instant side answers write every option ahead of time; only the one the user taps is their choice (POST /v1/choice).
-      const speculative = b.speculative === true;
-      if (!preview && !speculative && (side?.label || take)) store.recordChoice(req.userId, { side: side?.label, take });
-      // The user's own messages most related to this one (beyond the 25 always shown), so wording follows how they talk about it.
-      const shown = new Set(best.map((e) => e.text));
-      const own = store.listExamples(req.userId).filter((e) => !AI_WRITTEN.has(e.source) && !shown.has(e.text)).map((e) => e.text);
-      const ownRelated = mimic ? related([text, draft].filter(Boolean).join("\n"), own, 8) : [];
-      // Catchphrases Rizzio keeps writing that the user never says ("that's a bold pick"): steer away from them.
-      const overused = overusedPhrases(store.history(req.userId, 20).map((g) => g.replies.map((r) => r.text)), [...own, ...shown]);
-      // The user's saved lines (their proven openers), offered word for word when one fits.
-      const savedLines = store.listLines(req.userId).slice(0, 30);
-      // A few relevant exchanges from the built-in library, as ideas for angle and flow (not voice).
-      const refs = renderInspiration(inspiration([text, draft, instruction].filter(Boolean).join("\n"), { mode: b.mode, limit: b.mode === "draft" ? 3 : 6 }));
-      // The word range the writer aims for (the read isn't in yet: a pasted chat's last message is used for Mirror).
-      const aim = personaTargets(persona, { firstComment: b.mode === "prompt", theirWords: b.mode === "chat" || b.mode === "auto" ? wordsIn(lastFromThem(text)) : 0 });
-      const aimWords = aim.words;
-      // A draft keeps the user's own message, so it gets no plan; a typed take or a picked side still does.
-      // Pickup lines get neither: the counts and word range don't apply to them.
-      const plan = b.mode === "draft" || pickup ? null : candidatePlan(aim);
-      const requestText = [renderReplyRequest({ mode: b.mode, tone, text, draft, hasImage: !!image || earlier.length > 0, earlier: earlier.length, current: !!image, instruction, previous, length: pickup ? null : length, ownRelated, stance, stanceTopic, side, overused, hook, lines: savedLines, words: pickup ? null : aimWords, plan, pickup }), refs].filter(Boolean).join("\n\n");
       // Premium Plus (the app sends X-Rizzio-Tier: plus) is written by the stronger model.
       const plus = req.get("x-rizzio-tier") === "plus";
       const t0 = Date.now();
-      // Previews (the eval script) can try another thinking depth, to measure speed against quality.
-      // Profile comments read well with light thinking (fast); chats need more (when to ask, answering questions).
-      // Back Tap sends mode auto, so the phone hints what it saw (bubbles on both sides = chat).
-      const looksLikeProfile = b.mode === "prompt" || (b.mode === "auto" && b.looksLike === "profile");
-      const effort = preview && ["low", "medium", "high"].includes(b.effort) ? b.effort : looksLikeProfile ? "low" : "medium";
-      const raw = await ai.generateReplies({ memory, requestText, image, earlier, plus, effort });
-      const timings = { generateMs: Date.now() - t0 };
-      // "saved_line" means one of the user's own saved lines: it's sent word for word and skips the persona clean-ups.
-      // A candidate the model labels that way without matching one of them is an ordinary reply.
-      raw.replies = (raw.replies ?? []).map((r) => (r.form === "saved_line" && !closestLine(r.text, savedLines) ? { ...r, form: "hook" } : r));
-      // Ways to reply offered without a take to agree or disagree with (a boundary, what they want from the user):
-      // give them a topic anyway, so the app still asks which way to go.
-      // The user is asked how to reply after every screenshot: make sure there are options and a topic.
-      normalizeRead(raw, { persona, hook, text, mode: b.mode });
-      const ownText = [...own, ...shown].join("\n");
-      // A comment on a profile (a prompt or a photo), not a chat: Hinge's 150-character limit, no "ok but" out of nowhere.
-      const kind = String(raw.read?.kind ?? "");
-      const firstComment = b.mode === "prompt" || kind.startsWith("profile") || kind === "photo" || raw.read?.stage === "first_comment";
-      const theirTake = kind !== "photo" && Boolean(raw.read?.side_topic?.trim()) && raw.read.side_topic !== "how to reply";
-      const pivot = (r) => {
-        const p = firstComment && r.form !== "saved_line" ? pivotOpener(r.text, { take: theirTake }) : null;
-        return p ? [p] : [];
-      };
-      // "Never mention" topics are caught in code too, even ones the user has said themselves.
-      // Never needy, when it went quiet (the read says reviving, or the user sent the last message): no pointing at the silence.
-      const wentQuiet = raw.read?.stage === "reviving" || /^me:/i.test(String(text ?? "").trim().split("\n").filter((l) => /^(me|them):/i.test(l.trim())).at(-1)?.trim() ?? "");
-      const chasing = persona.toggles.noDoubleText && wentQuiet ? CHASING_PHRASES : [];
-      const banned = [...new Set([...[...STOCK_PHRASES, ...personaPhrases(persona), ...overused, ...(mimic ? openers.never : [])].filter((p) => phrasesIn(ownText, [p]).length === 0), ...avoidPhrases(persona), ...chasing])];
-      // What the 5 shown replies should look like: the word range and how many ask, joke, flirt... (the sliders).
-      const theirWords = wordsIn(raw.read?.their_last) || (b.mode === "chat" || b.mode === "auto" ? wordsIn(lastFromThem(text)) : 0);
-      const targets = personaTargets(persona, { firstComment, stage: raw.read?.stage, theirWords, length: KEYBOARD_LENGTHS[length] ?? null });
-      // Write many, show the best: a judge scores every candidate (misread, generic, invented facts, not the user),
-      // stock phrases cost points, and the user's learned taste nudges the order. Weak ones are dropped.
-      let scores = null;
-      let judgeError = null;
-      if (ai.judgeReplies && raw.replies.length >= 3) {
-        try {
-          const tj = Date.now();
-          scores = await ai.judgeReplies({ memory, requestText, read: raw.read, texts: raw.replies.map((r) => r.text), image, plus });
-          timings.judgeMs = Date.now() - tj;
-        } catch (err) {
-          judgeError = err.message;
-          log.error?.(`judging replies failed: ${err.message}`); // fall back to the model's own order
-        }
-      }
-      const candidates = raw.replies;
-      const candidateFlags = candidates.map((r) => [...phrasesIn(r.text, banned), ...pivot(r)]);
-      const taste = store.getTaste(req.userId);
-      const wantJoke = Boolean(raw.read?.her_humor?.trim());
-      raw.replies = choose(candidates, { scores, flags: candidateFlags, taste, wantJoke, targets: pickup ? null : targets });
-      // Instant side answers at no extra cost: the candidates already cover every option, tagged with it.
-      // For each option with 3+ clean ones, the judge's best are kept as their own set, ready for when the user taps it.
-      const bySide = {};
-      // Any instruction (a redo, "shorter", a typed take) shapes every candidate, so the per-side sets still fit it.
-      if (scores && !side?.label && !stance && !pickup) {
-        for (const o of raw.read?.sides ?? []) {
-          const idx = candidates
-            .map((_, i) => i)
-            .filter((i) => candidates[i].option === o.label && !candidateFlags[i].length && (!firstComment || candidates[i].text.length <= HINGE_CHAR_LIMIT));
-          if (idx.length < 3) continue;
-          const replies = enforcePersona(persona, choose(idx.map((i) => candidates[i]), { scores: idx.map((i) => scores[i]), taste, wantJoke, targets }));
-          bySide[o.label] = { generationId: preview ? null : store.saveGeneration(req.userId, { mode: b.mode, tone, context: raw.context, replies }, { hidden: true }), replies };
-        }
-      }
-      // Safety net: a shown reply that still uses a stock or overused phrase the user never says is rewritten once.
-      const flagged = raw.replies.map((r) => [...phrasesIn(r.text, banned), ...pivot(r)]);
-      // An opener ("lol", "wait", "ok but"...) in more than 2 of the 5 reads like a tic: drop it from the extra ones.
-      for (const o of OPENERS) {
-        const withIt = raw.replies.map((r, i) => (phrasesIn(r.text, [o]).length ? i : -1)).filter((i) => i >= 0);
-        for (const i of withIt.slice(2)) flagged[i].push(o);
-      }
-      const bad = flagged.map((found, i) => [i, [...new Set(found)]]).filter(([, found]) => found.length);
-      const rewriteStock = async () => {
-        if (!bad.length || !ai.rewriteWithout) return;
-        try {
-          const fixed = await ai.rewriteWithout({ plus, memory, texts: bad.map(([i]) => raw.replies[i].text), phrases: [...new Set(bad.flatMap(([, f]) => f))] });
-          bad.forEach(([i], k) => { if (typeof fixed[k] === "string" && fixed[k].trim()) raw.replies[i] = { ...raw.replies[i], text: fixed[k].trim() }; });
-        } catch (err) {
-          log.error?.(`rewrite without stock phrases failed: ${err.message}`); // keep the originals
-        }
-      };
-      // Persona fixes the picking couldn't make: a reply outside the Length range is rewritten to fit,
-      // a profile comment over Hinge's 150 characters is shortened, and replies get emoji added (or removed)
-      // until as many carry one as the Emoji slider says. Saved lines are the user's own words: never touched.
-      const [lo, hi] = targets.words;
-      const lengthFix = (r) => {
-        const w = wordsIn(r.text);
-        if (!pickup && (w < lo - 1 || w > hi + 1)) return `make it ${lo}-${hi} words (it has ${w})${firstComment ? ", under 150 characters" : ""}`;
-        if (firstComment && r.text.length > HINGE_CHAR_LIMIT) return "shorten it to under 150 characters";
-        return null;
-      };
-      const fixes = raw.replies.map((r) => (r.form === "saved_line" ? [] : [lengthFix(r)].filter(Boolean)));
-      const withEmoji = raw.replies.map((r) => EMOJI.test(r.text));
-      let emojiShort = targets.emoji - withEmoji.filter(Boolean).length;
-      for (let i = raw.replies.length - 1; i >= 0 && emojiShort < 0; i--) {
-        if (withEmoji[i] && raw.replies[i].form !== "saved_line") { raw.replies[i] = { ...raw.replies[i], text: stripEmoji(raw.replies[i].text) }; emojiShort++; }
-      }
-      for (let i = 0; i < raw.replies.length && emojiShort > 0; i++) {
-        if (!withEmoji[i] && raw.replies[i].form !== "saved_line") { fixes[i].push("add one or two emoji that fit"); emojiShort--; }
-      }
-      // Counts the picking couldn't reach (too few candidates of that kind): a question, a plan to meet or asking
-      // for a number is added to, or taken out of, a few of the lowest-ranked replies. Not for rewrites of a draft.
-      if (scores && b.mode !== "draft" && !pickup) {
-        const has = (i, t) => (t === "question" ? raw.replies[i].traits?.includes(t) || looksLikeQuestion(raw.replies[i].text) : Boolean(raw.replies[i].traits?.includes(t)));
-        for (const [trait, how] of Object.entries(COUNT_FIXES)) {
-          const want = targets.counts[trait];
-          // "Ask me anything" prompts: every reply asks, whatever the Questions slider says.
-          if (!want || (trait === "question" && raw.read?.kind === "profile_wants_from_user")) continue;
-          const shown = raw.replies.map((_, i) => i);
-          const n = shown.filter((i) => has(i, trait)).length;
-          const editable = shown.filter((i) => raw.replies[i].form !== "saved_line").reverse(); // lowest-ranked first
-          if (n < want[0]) editable.filter((i) => !has(i, trait)).slice(0, want[0] - n).forEach((i) => fixes[i].push(how.add));
-          if (n > want[1]) editable.filter((i) => has(i, trait)).slice(0, n - want[1]).forEach((i) => fixes[i].push(how.remove));
-        }
-      }
-      const runFixes = async (list) => {
-        if (!list.length || !ai.fixTexts) return;
-        try {
-          const fixed = await ai.fixTexts({ plus, memory, items: list.map(([i, f]) => ({ text: raw.replies[i].text, fix: f.join("; ") })) });
-          list.forEach(([i], k) => { if (typeof fixed[k] === "string" && fixed[k].trim()) raw.replies[i] = { ...raw.replies[i], text: fixed[k].trim() }; });
-        } catch (err) {
-          log.error?.(`persona fixes failed: ${err.message}`); // keep the originals
-        }
-      };
-      // The two rewrites run side by side; a reply that needs both gets its persona fix after the stock-phrase one.
-      const badSet = new Set(bad.map(([i]) => i));
-      const tf = Date.now();
-      await Promise.all([rewriteStock(), runFixes(fixes.map((f, i) => [i, f]).filter(([i, f]) => f.length && !badSet.has(i)))]);
-      await runFixes(
-        [...badSet]
-          // The length note is worked out again on the rewritten text; the other notes carry over.
-          .map((i) => [i, [lengthFix(raw.replies[i]), ...fixes[i].filter((f) => !/^(make it \d|shorten it)/.test(f))].filter(Boolean)])
-          .filter(([i, f]) => f.length && raw.replies[i].form !== "saved_line"),
-      );
-      timings.fixMs = Date.now() - tf;
-      // Hinge comments are capped at 150 characters: shorten any profile comment that's over.
-      const tooLong = firstComment ? raw.replies.map((r, i) => [i, r.text]).filter(([, t]) => t.length > HINGE_CHAR_LIMIT) : [];
-      if (tooLong.length && ai.rewriteTexts) {
-        try {
-          const short = await ai.rewriteTexts({
-            plus,
-            memory,
-            texts: tooLong.map(([, t]) => t),
-            instruction: `Shorten each of these Hinge comments to under ${HINGE_CHAR_LIMIT} characters, keeping the idea, the voice and the question if there is one.`,
-          });
-          tooLong.forEach(([i], k) => { if (typeof short[k] === "string" && short[k].trim()) raw.replies[i] = { ...raw.replies[i], text: short[k].trim() }; });
-        } catch (err) {
-          log.error?.(`shortening long comments failed: ${err.message}`);
-        }
-      }
-      // A saved line goes out exactly as the user saved it, even if the model changed a word.
-      raw.replies = raw.replies.map((r) => (r.form === "saved_line" ? { ...r, text: closestLine(r.text, savedLines) ?? r.text } : r));
-      // Persona clean-ups (lowercase, no emoji...) don't touch a saved line: it's already the user's own wording.
-      const result = { ...raw, replies: enforcePersona(persona, raw.replies).map((r, i) => (raw.replies[i].form === "saved_line" ? { ...r, text: raw.replies[i].text } : r)) };
-      const generationId = preview ? null : store.saveGeneration(req.userId, { mode: b.mode, tone, ...result });
-      // A chat screenshot: if it shows one of Rizzio's earlier lines got an answer, learn from that real result.
-      const outcomes = !preview && !speculative && result.read?.transcript?.length ? recordOutcomes(req.userId, result.read.transcript, generationId) : [];
-      if (result.read) delete result.read.transcript;
-      // Previews (Test drive, the eval script) also say if the judge failed, to make that visible.
-      timings.totalMs = Date.now() - t0;
-      res.json({ generationId, ...result, ...(Object.keys(bySide).length ? { bySide } : {}), ...(outcomes.length ? { outcomes } : {}), ...(preview ? { timings, ...(judgeError ? { judgeError } : {}) } : {}) });
+      const out = await answerReplies(req.userId, b, plus);
+      out.timings = { ...out.timings, totalMs: Date.now() - t0 };
+      res.json(saveReplies(req.userId, b, out));
     } catch (err) {
       next(err);
     }

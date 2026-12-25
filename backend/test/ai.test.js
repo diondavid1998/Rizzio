@@ -137,3 +137,45 @@ test("reply writing that runs out of room is retried once with less thinking", a
     console.warn = origWarn;
   }
 });
+
+test("instructions and the persona are cached for an hour; if the API refuses that, the default cache is used", async () => {
+  const ai = new ClaudeAI({ apiKey: "x" });
+  const calls = [];
+  let refuse = false;
+  const create = async (req) => {
+    calls.push(req);
+    if (refuse && req.system.some((b) => b.cache_control?.ttl)) throw badRequest("system.0.cache_control.ttl: not supported");
+    return { stop_reason: "end_turn", content: [{ type: "text", text: JSON.stringify({ context: "c", read: {} }) }], usage: { input_tokens: 10, cache_read_input_tokens: 900, cache_creation_input_tokens: 0, output_tokens: 50 } };
+  };
+  ai.client = { messages: { create }, beta: { messages: { create } } };
+  const meter = [];
+  await ai.readScreen({ memory: "m", requestText: "r", meter });
+  assert.deepEqual(calls[0].system.map((b) => b.cache_control), [{ type: "ephemeral", ttl: "1h" }, { type: "ephemeral", ttl: "1h" }]);
+  assert.deepEqual(meter, [{ step: "read", in: 10, cacheRead: 900, cacheWrite: 0, out: 50 }]);
+  refuse = true;
+  const origWarn = console.warn; console.warn = () => {};
+  try {
+    await ai.readScreen({ memory: "m", requestText: "r" });
+  } finally {
+    console.warn = origWarn;
+  }
+  assert.equal(ai.longCache, false);
+  assert.deepEqual(calls.at(-1).system.map((b) => b.cache_control), [{ type: "ephemeral" }, { type: "ephemeral" }]);
+});
+
+test("writing right after a quick read reuses it: only the rest of the read is asked for", async () => {
+  const ai = new ClaudeAI({ apiKey: "x" });
+  const reply = { text: "geese are just loud ducks with a plan", form: "hook", angle: "play along", option: "Play along" };
+  ai.client = fakeClient({ text: JSON.stringify({ read: { person: "funny", questions: [], needs: "play", her_humor: "dry", her_wants: "", their_last: "", play: "joke" }, replies: [reply] }) });
+  const known = { context: "Replying to: My most irrational fear: geese", read: { kind: "profile_prompt", stage: "first_comment", hook: "My most irrational fear: geese", visible_hooks: [], reference: "", side_topic: "how to reply", sides: [{ label: "Play along", how: "x" }] } };
+  const out = await ai.generateReplies({ memory: "m", requestText: "r", known });
+  const req = ai.client.calls[0];
+  const schema = req.output_config.format.schema;
+  assert.deepEqual(schema.required, ["read", "replies"]);
+  assert.ok(!schema.properties.read.required.includes("kind") && schema.properties.read.required.includes("play"));
+  assert.match(req.messages[0].content.map((c) => c.text).join("\n"), /already read this screen[\s\S]*Play along/);
+  assert.equal(out.context, known.context);
+  assert.equal(out.read.kind, "profile_prompt");
+  assert.equal(out.read.play, "joke");
+  assert.equal(out.replies[0].option, "Play along");
+});

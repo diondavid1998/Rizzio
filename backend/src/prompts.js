@@ -327,6 +327,24 @@ export function renderOpenerUsage({ used, never }) {
   return lines.join("\n");
 }
 
+/** A quick read of this screen from moments ago, so the writer doesn't read it all again. */
+export function renderKnownRead(known) {
+  const r = known.read ?? {};
+  const lines = [
+    "Rizzio already read this screen a moment ago. Use this read as it is: don't read the screen again or second-guess it, and fill in only the rest of read.",
+    known.context ? `Context: ${known.context}` : "",
+    `Kind: ${r.kind || "unknown"}; stage: ${r.stage || "unknown"}.`,
+    r.hook ? `Best hook: ${r.hook}` : "",
+    r.visible_hooks?.length ? "On screen now:\n" + r.visible_hooks.map((h) => `- ${h}`).join("\n") : "",
+    r.reference ? `Reference: ${r.reference}` : "",
+    r.side_topic ? `Their take: ${r.side_topic}` : "",
+    r.sides?.length
+      ? "Options the user is offered (mark each candidate's option with one of these labels, copied exactly):\n" + r.sides.map((o) => `- ${o.label}: ${o.how}`).join("\n")
+      : "",
+  ];
+  return lines.filter(Boolean).join("\n");
+}
+
 export function renderReplyRequest({ mode, tone, text, draft, hasImage, earlier = 0, current = true, instruction, previous, length, ownRelated, stance, stanceTopic, side, overused, hook, lines, words, plan, pickup = false }) {
   const parts = [];
   if (mode === "auto")

@@ -105,11 +105,54 @@ enum RizzAPI {
     }
 
     /// Quick read (a few seconds), so Back Tap can ask its first question right away.
-    static func readScreen(mode: RizzMode, jpeg: Data?, text: String? = nil, hook: String? = nil, looksLike: String? = nil) async throws -> QuickRead {
-        struct Body: Encodable { let mode: RizzMode; let image: ImagePayload?; let text: String?; let hook: String?; let looksLike: String? }
-        let body = Body(mode: mode, image: jpeg.map { ImagePayload(data: $0.base64EncodedString(), mediaType: "image/jpeg") },
-                        text: text, hook: hook, looksLike: looksLike)
+    static func readScreen(mode: RizzMode, jpeg: Data?, text: String? = nil, hook: String? = nil, looksLike: String? = nil,
+                           tone: Tone? = nil, previous: [String] = [], instruction: String? = nil, askWhich: Bool? = nil,
+                           ahead: Bool? = nil) async throws -> QuickRead {
+        let body = AheadBody(mode: mode, jpeg: jpeg, text: text, hook: hook, looksLike: looksLike, tone: tone, previous: previous,
+                             instruction: instruction, askWhich: askWhich, ahead: ahead)
         return try await send("POST", "v1/read", body: body, timeout: 30)
+    }
+
+    /// Starts the server writing the replies for a screen it just read, while the user picks how to reply
+    /// (after "Let Rizzio pick"). Sent with the same settings the reply request will use, so the server can match them.
+    static func prepareInBackground(mode: RizzMode, jpeg: Data?, looksLike: String? = nil, tone: Tone? = nil,
+                                    previous: [String] = [], instruction: String? = nil) {
+        let body = AheadBody(mode: mode, jpeg: jpeg, text: nil, hook: nil, looksLike: looksLike, tone: tone, previous: previous,
+                             instruction: instruction, askWhich: nil, ahead: nil)
+        Task { _ = try? await send("POST", "v1/prepare", body: body, timeout: 15) as Empty }
+    }
+
+    /// A quick read (or a prepare), with the settings the reply request will send: the server starts writing
+    /// those replies right away. Tone, length, previous and instruction match `generate` exactly.
+    private struct AheadBody: Encodable {
+        let mode: RizzMode
+        let image: ImagePayload?
+        let text: String?
+        let hook: String?
+        let looksLike: String?
+        let tone: String
+        let length: String
+        let previous: [String]?
+        let instruction: String?
+        /// Whether Back Tap will ask "Which one should I reply to?" when several prompts are on screen.
+        let askWhich: Bool?
+        /// false: don't write ahead (a fixed side is set, so "Let Rizzio decide" replies wouldn't be used).
+        let ahead: Bool?
+
+        init(mode: RizzMode, jpeg: Data?, text: String?, hook: String?, looksLike: String?, tone: Tone?, previous: [String],
+             instruction: String?, askWhich: Bool?, ahead: Bool?) {
+            self.mode = mode
+            image = jpeg.map { ImagePayload(data: $0.base64EncodedString(), mediaType: "image/jpeg") }
+            self.text = text
+            self.hook = hook
+            self.looksLike = looksLike
+            self.tone = (tone ?? SharedStore.shared.tone).rawValue
+            length = SharedStore.shared.replyLength.rawValue
+            self.previous = previous.isEmpty ? nil : previous
+            self.instruction = instruction
+            self.askWhich = askWhich
+            self.ahead = ahead
+        }
     }
 
     /// Generates and saves the result so the keyboard picks it up.

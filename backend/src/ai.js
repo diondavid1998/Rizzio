@@ -1,6 +1,6 @@
 import Anthropic from "@anthropic-ai/sdk";
 import { SLIDERS, TRAITS } from "./persona.js";
-import { ABOUT_SYSTEM, AUTOTUNE_SYSTEM, EXTRACT_SYSTEM, JUDGE_SYSTEM, PROFILE_SYSTEM, REPLY_SYSTEM } from "./prompts.js";
+import { ABOUT_SYSTEM, AUTOTUNE_SYSTEM, EXTRACT_SYSTEM, JUDGE_SYSTEM, PROFILE_SYSTEM, REPLY_SYSTEM, renderKnownRead } from "./prompts.js";
 import { PROFILE_REVIEW_SCHEMA, PROFILE_REVIEW_SYSTEM } from "./profileReview.js";
 
 /** How a reply responds to what was said. The model picks one per reply and must use at least 4 different ones. */
@@ -94,6 +94,25 @@ const READ_SCHEMA = {
   additionalProperties: false,
 };
 
+/**
+ * Writing right after a quick read of the same screen: the read is reused, so the writer fills in only the rest of it
+ * (who they are, what a good reply needs, the play...) and skips the context. Less to write, so it's faster.
+ */
+const KNOWN_KEYS = new Set(READ_KEYS);
+const REPLY_SCHEMA_KNOWN = {
+  type: "object",
+  properties: {
+    read: {
+      ...REPLY_SCHEMA.properties.read,
+      properties: Object.fromEntries(Object.entries(REPLY_SCHEMA.properties.read.properties).filter(([k]) => !KNOWN_KEYS.has(k))),
+      required: REPLY_SCHEMA.properties.read.required.filter((k) => !KNOWN_KEYS.has(k)),
+    },
+    replies: REPLY_SCHEMA.properties.replies,
+  },
+  required: ["read", "replies"],
+  additionalProperties: false,
+};
+
 const JUDGE_SCHEMA = {
   type: "object",
   properties: {
@@ -169,6 +188,9 @@ export class ClaudeAI {
     this.model = model || "claude-haiku-5-5";
     this.plusModel = plusModel || "claude-sonnet-5-5";
     this.workingVariants = new Map(); // per model: the request shape that model's API accepts
+    // The instructions and the user's persona and voice stay cached for an hour (Back Taps are often 5+ minutes
+    // apart, past the default 5-minute cache). Turned off for good if the API ever rejects it.
+    this.longCache = true;
   }
 
   /**
@@ -179,7 +201,8 @@ export class ClaudeAI {
   static VARIANTS = ["full", "no-fallback", "plain-json"];
 
   #request(variant, { system, content, schema, effort, model = this.model, maxTokens = 8000 }) {
-    const base = { model, max_tokens: maxTokens, system, messages: [{ role: "user", content }] };
+    const cached = this.longCache ? system.map((b) => (b.cache_control ? { ...b, cache_control: { type: "ephemeral", ttl: "1h" } } : b)) : system;
+    const base = { model, max_tokens: maxTokens, system: cached, messages: [{ role: "user", content }] };
     if (variant === "full") {
       return this.client.beta.messages.create({
         ...base,
@@ -217,6 +240,16 @@ export class ClaudeAI {
         if (err instanceof Anthropic.BadRequestError && /credit balance/i.test(String(err.message))) {
           throw new AIError("Rizzio's Claude account is out of credits. Add credits at console.anthropic.com → Plans & Billing.", 402);
         }
+        if (err instanceof Anthropic.BadRequestError && this.longCache && /ttl|cache_control/i.test(String(err.message))) {
+          console.warn(`The 1-hour cache was rejected (${err.message}); using the default cache.`);
+          this.longCache = false;
+          try {
+            response = await this.#request(variant, args);
+            break;
+          } catch (again) {
+            err = again; // falls through to the handling below
+          }
+        }
         if (err instanceof Anthropic.BadRequestError) {
           lastBadRequest = err;
           console.error(`Claude rejected the "${variant}" request (400): ${err.message}`);
@@ -232,6 +265,11 @@ export class ClaudeAI {
     }
     if (!response) {
       throw new AIError(`AI error (400): ${String(lastBadRequest?.message ?? "request rejected").slice(0, 300)}`, 502);
+    }
+    // Previews (the eval scripts) see each call's tokens: input, cache reads and writes, output.
+    if (Array.isArray(args.meter) && response.usage) {
+      const u = response.usage;
+      args.meter.push({ step: args.step ?? "", in: u.input_tokens ?? 0, cacheRead: u.cache_read_input_tokens ?? 0, cacheWrite: u.cache_creation_input_tokens ?? 0, out: u.output_tokens ?? 0 });
     }
     if (response.stop_reason === "refusal") throw new AIError("The AI declined this one. Try a different screenshot or tone.", 422);
     // Out of room (usually too much thinking): the answer is cut off, so say so plainly for callers that can retry.
@@ -258,7 +296,7 @@ export class ClaudeAI {
   /** memory: the user's rendered voice profile + examples. */
   /** earlier: screenshots taken just before this one (same profile, scrolled), oldest first. */
   /** plus: Premium Plus, written by the stronger model. */
-  async generateReplies({ memory, requestText, image, earlier = [], plus = false, effort = "medium" }) {
+  async generateReplies({ memory, requestText, image, earlier = [], plus = false, effort = "medium", known = null, meter = null }) {
     const content = [];
     earlier.forEach((img, i) => {
       content.push({ type: "text", text: `Earlier screenshot ${i + 1} of ${earlier.length}:` }, ClaudeAI.#image(img));
@@ -267,6 +305,7 @@ export class ClaudeAI {
       if (earlier.length) content.push({ type: "text", text: "Screenshot on screen now:" });
       content.push(ClaudeAI.#image(image));
     }
+    if (known) content.push({ type: "text", text: renderKnownRead(known) });
     content.push({ type: "text", text: requestText });
     const ask = (eff) =>
       this.#call({
@@ -275,10 +314,12 @@ export class ClaudeAI {
           { type: "text", text: memory, cache_control: { type: "ephemeral" } },
         ],
         content,
-        schema: REPLY_SCHEMA,
+        schema: known ? REPLY_SCHEMA_KNOWN : REPLY_SCHEMA,
         model: plus ? this.plusModel : this.model,
         effort: eff, // medium: reading who is asking whom for what needs real thinking, even for text-only prompts
         maxTokens: 12000,
+        meter,
+        step: "write",
       });
     let out;
     try {
@@ -289,11 +330,13 @@ export class ClaudeAI {
       console.warn("reply writing ran out of room; retrying with low effort");
       out = await ask("low");
     }
+    // Reused quick read: its parts come back as they were, with the writer's new parts added.
+    if (known) return { context: known.context, read: { ...known.read, ...out.read }, replies: out.replies.slice(0, CANDIDATES) };
     return { context: out.context, read: out.read, replies: out.replies.slice(0, CANDIDATES) };
   }
 
   /** Quick read of the screen (no replies): fast, so Back Tap can ask its first question within seconds. */
-  async readScreen({ memory, requestText, image, plus = false }) {
+  async readScreen({ memory, requestText, image, plus = false, meter = null }) {
     const content = [];
     if (image) content.push(ClaudeAI.#image(image));
     content.push({ type: "text", text: requestText });
@@ -306,6 +349,8 @@ export class ClaudeAI {
       content,
       schema: READ_SCHEMA,
       effort: "low",
+      meter,
+      step: "read",
     });
     return { context: out.context, read: out.read };
   }
@@ -314,7 +359,7 @@ export class ClaudeAI {
    * Scores candidate replies 1-10 against the rubric in JUDGE_SYSTEM (misread, generic, invented facts, not the user...).
    * Returns [{ score, issue }] in the same order as `texts`.
    */
-  async judgeReplies({ memory, requestText, read, texts, image, plus = false }) {
+  async judgeReplies({ memory, requestText, read, texts, image, plus = false, meter = null }) {
     const readLine = read ? `Rizzio's read: kind ${read.kind}; stage ${read.stage}; hook: ${read.hook}; play: ${read.play}; needs: ${read.needs}; reference: ${read.reference || "none"}; their humor: ${read.her_humor || "unknown"}; what they want: ${read.her_wants || "unclear"}` : "";
     const content = [];
     if (image) content.push(ClaudeAI.#image(image));
@@ -331,6 +376,8 @@ export class ClaudeAI {
       content,
       schema: JUDGE_SCHEMA,
       effort: "low",
+      meter,
+      step: "judge",
     });
     const byN = new Map(out.scores.map((s) => [s.n, s]));
     return texts.map((_, i) => {
@@ -340,27 +387,29 @@ export class ClaudeAI {
   }
 
   /** Rewrites a few replies so they no longer use the given phrases, keeping everything else. */
-  async rewriteWithout({ memory, texts, phrases, plus = false }) {
+  async rewriteWithout({ memory, texts, phrases, plus = false, meter = null }) {
     return this.rewriteTexts({
       memory,
       texts,
       plus,
+      meter,
       instruction: `Rewrite each of these messages so it doesn't use any of these phrases: ${phrases.map((p) => `"${p}"`).join(", ")}. Keep the same idea, length, voice and punctuation; change only what's needed.`,
     });
   }
 
   /** Fixes each reply as its own note says (e.g. "make it 1-5 words", "add one emoji that fits"), same order back. */
-  async fixTexts({ memory, items, plus = false }) {
+  async fixTexts({ memory, items, plus = false, meter = null }) {
     return this.rewriteTexts({
       memory,
       plus,
+      meter,
       texts: items.map((x) => `${x.text}\n   Fix: ${x.fix}`),
       instruction: "Fix each message as its \"Fix\" note says and change nothing else: keep its idea, its voice and any question. Return only the fixed messages, without the notes.",
     });
   }
 
   /** Rewrites a few replies following one instruction (e.g. "make each under 150 characters"), same order back. */
-  async rewriteTexts({ memory, texts, instruction, plus = false }) {
+  async rewriteTexts({ memory, texts, instruction, plus = false, meter = null }) {
     const out = await this.#call({
       model: plus ? this.plusModel : this.model,
       system: [
@@ -373,6 +422,8 @@ export class ClaudeAI {
       }],
       schema: { type: "object", properties: { texts: { type: "array", items: { type: "string" } } }, required: ["texts"], additionalProperties: false },
       effort: "low",
+      meter,
+      step: "rewrite",
     });
     return out.texts;
   }

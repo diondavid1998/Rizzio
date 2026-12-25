@@ -79,6 +79,89 @@ beforeEach(async () => {
 
 afterEach(() => new Promise((resolve) => server.close(resolve)));
 
+describe("faster replies", () => {
+  const img = (s = "a fake screenshot") => ({ data: Buffer.from(s).toString("base64"), mediaType: "image/jpeg" });
+  const oneHook = { context: "Replying to: My most irrational fear: geese", read: { kind: "profile_prompt", stage: "first_comment", hook: "My most irrational fear: geese", visible_hooks: ["My most irrational fear: geese"], reference: "", side_topic: "how to reply", sides: [{ label: "Play along", how: "x" }, { label: "Tease", how: "y" }] } };
+  const writes = () => ai.calls.replies.length;
+  const done = () => new Promise((r) => setTimeout(r, 60));
+
+  test("the screen is read once, and the replies are written while the user picks", async () => {
+    ai.readResult = oneHook;
+    const body = { mode: "auto", image: img(), looksLike: "profile", tone: "me", length: "auto" };
+    assert.equal((await call("POST", "/v1/read", body)).status, 200);
+    await done();
+    assert.equal(writes(), 1);
+    assert.equal(ai.calls.replies[0].known.read.kind, "profile_prompt"); // the read is reused
+    assert.match(ai.calls.replies[0].requestText, /option "Play along"[\s\S]*option "Tease"/); // every option gets drafts
+    const r = await call("POST", "/v1/replies", body);
+    assert.equal(r.status, 200);
+    assert.equal(r.body.replies.length, 5);
+    assert.ok(r.body.generationId);
+    assert.equal(writes(), 1); // answered from the replies written ahead
+    assert.equal(store.history(USER, 5).length, 1);
+    // Asking again for the same screen gets new replies, still without reading it again.
+    await call("POST", "/v1/replies", body);
+    assert.equal(writes(), 2);
+    assert.equal(ai.calls.replies[1].known.read.hook, "My most irrational fear: geese");
+  });
+
+  test("a tapped option takes its ready set; Pickup line and a changed setting are written fresh", async () => {
+    ai.readResult = oneHook;
+    ai.judgeReplies = async ({ texts }) => texts.map(() => ({ score: 7, issue: "", traits: [] }));
+    ai.generateReplies = async (args) => {
+      ai.calls.replies.push(args);
+      return { context: oneHook.context, read: structuredClone(oneHook.read), replies: Array.from({ length: 10 }, (_, i) => ({ text: `${i % 2 ? "tease" : "play"} reply number ${i}`, form: "hook", angle: "a", option: i % 2 ? "Tease" : "Play along" })) };
+    };
+    const body = { mode: "auto", image: img("tease me"), looksLike: "profile", tone: "me" };
+    await call("POST", "/v1/read", body);
+    const r = await call("POST", "/v1/replies", { ...body, side: { label: "Tease", how: "y" } });
+    assert.equal(writes(), 1);
+    assert.ok(r.body.replies.length >= 3 && r.body.replies.every((x) => x.text.startsWith("tease")));
+    assert.deepEqual((await call("GET", "/v1/me")).body.choices.sides, { Tease: 1 });
+
+    await call("POST", "/v1/read", { ...body, image: img("pickup") });
+    await done();
+    await call("POST", "/v1/replies", { ...body, image: img("pickup"), pickup: true });
+    assert.equal(writes(), 3); // Pickup line: written now (the ahead set is ordinary replies)
+    assert.ok(ai.calls.replies[2].known); // ...still reusing the read
+
+    await call("POST", "/v1/read", { ...body, image: img("flirty") });
+    await call("POST", "/v1/replies", { ...body, image: img("flirty"), tone: "flirty" });
+    assert.equal(writes(), 5);
+  });
+
+  test("with several prompts on screen, writing waits for which one; Let Rizzio pick starts it", async () => {
+    const body = { mode: "auto", image: img("two prompts"), looksLike: "profile" };
+    assert.equal((await call("POST", "/v1/prepare", body)).status, 409); // nothing read yet
+    await call("POST", "/v1/read", body); // the default fake read shows 2 prompts
+    await done();
+    assert.equal(writes(), 0);
+    assert.equal((await call("POST", "/v1/prepare", body)).status, 202);
+    await done();
+    assert.equal(writes(), 1);
+    await call("POST", "/v1/replies", body);
+    assert.equal(writes(), 1);
+    // The phone says it won't ask which one: writing starts right after the read.
+    await call("POST", "/v1/read", { ...body, image: img("no asking"), askWhich: false });
+    await done();
+    assert.equal(writes(), 2);
+  });
+
+  test("text-only requests and previews of another persona don't share replies written ahead", async () => {
+    ai.readResult = oneHook;
+    await call("POST", "/v1/read", { mode: "prompt", text: "My most irrational fear: geese" });
+    await done();
+    assert.equal(writes(), 0); // no screenshot: nothing to match
+    const body = { mode: "auto", image: img("preview"), looksLike: "profile", preview: true, persona: { sliders: { emoji: 90 } } };
+    await call("POST", "/v1/read", body);
+    await done();
+    assert.equal(writes(), 1);
+    await call("POST", "/v1/replies", { ...body, persona: { sliders: { emoji: 0 } } });
+    assert.equal(writes(), 2);
+    assert.equal(store.history(USER, 5).length, 0); // previews are never saved
+  });
+});
+
 describe("auth", () => {
   test("health is public", async () => {
     const res = await fetch(base + "/health");

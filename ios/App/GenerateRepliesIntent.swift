@@ -130,7 +130,10 @@ struct GenerateRepliesIntent: AppIntent {
             // Premium / Plus: a quick read first (2-4 s) so the first question shows up right away, then the replies
             // are written once, for the choice made. A long wait before a question gets the shortcut dropped by iOS
             // (error 4099: the connection to the shortcut was interrupted).
-            var quick = try await RizzAPI.readScreen(mode: mode, jpeg: jpeg, looksLike: looksLike)
+            // Sent with the settings the reply request will use: the server starts writing as soon as it has read
+            // the screen, so the replies are often ready by the time an option is tapped.
+            var quick = try await RizzAPI.readScreen(mode: mode, jpeg: jpeg, looksLike: looksLike, tone: pickedTone, previous: avoid,
+                                                     instruction: redoNote, askWhich: askWhichPrompt, ahead: side.stance == nil)
             var chosenHook: String? = nil
             let hooks = (quick.read?.visible_hooks ?? []).filter { !$0.isEmpty }
             if askWhichPrompt, hooks.count >= 2 {
@@ -143,7 +146,11 @@ struct GenerateRepliesIntent: AppIntent {
                 if picked != letRizzio {
                     chosenHook = picked
                     BackTapLog.step("reading the prompt you picked")
-                    quick = try await RizzAPI.readScreen(mode: mode, jpeg: jpeg, hook: picked, looksLike: looksLike)
+                    quick = try await RizzAPI.readScreen(mode: mode, jpeg: jpeg, hook: picked, looksLike: looksLike, tone: pickedTone,
+                                                         previous: avoid, instruction: redoNote, ahead: side.stance == nil)
+                } else if side.stance == nil {
+                    // Start writing for the best prompt while the next question is up.
+                    RizzAPI.prepareInBackground(mode: mode, jpeg: jpeg, looksLike: looksLike, tone: pickedTone, previous: avoid, instruction: redoNote)
                 }
             }
             let topic = quick.read?.side_topic ?? ""
