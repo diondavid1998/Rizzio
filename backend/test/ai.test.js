@@ -117,7 +117,8 @@ test("profile screenshots: earlier screens come first, the current one last, wit
 test("reply writing that runs out of room is retried once with less thinking", async () => {
   const ai = new ClaudeAI({ apiKey: "x" });
   const calls = [];
-  const good = JSON.stringify({ context: "c", read: {}, replies: [{ text: "hi", form: "guess", angle: "a", option: "" }] });
+  const hi = { text: "hi", form: "guess", angle: "a", option: "" };
+  const good = JSON.stringify({ context: "c", read: {}, replies: [hi, hi, hi] });
   const create = async (req) => {
     calls.push(req);
     return calls.length === 1
@@ -166,7 +167,7 @@ test("instructions and the persona are cached for an hour; if the API refuses th
 test("writing right after a quick read reuses it: only the rest of the read is asked for", async () => {
   const ai = new ClaudeAI({ apiKey: "x" });
   const reply = { text: "geese are just loud ducks with a plan", form: "hook", angle: "play along", option: "Play along" };
-  ai.client = fakeClient({ text: JSON.stringify({ read: { person: "funny", questions: [], needs: "play", her_humor: "dry", her_wants: "", their_last: "", play: "joke" }, replies: [reply] }) });
+  ai.client = fakeClient({ text: JSON.stringify({ read: { person: "funny", questions: [], needs: "play", her_humor: "dry", her_wants: "", their_last: "", play: "joke" }, replies: [reply, reply, reply] }) });
   const known = { context: "Replying to: My most irrational fear: geese", read: { kind: "profile_prompt", stage: "first_comment", hook: "My most irrational fear: geese", visible_hooks: [], reference: "", side_topic: "how to reply", sides: [{ label: "Play along", how: "x" }] } };
   const out = await ai.generateReplies({ memory: "m", requestText: "r", known });
   const req = ai.client.calls[0];
@@ -178,4 +179,29 @@ test("writing right after a quick read reuses it: only the rest of the read is a
   assert.equal(out.read.kind, "profile_prompt");
   assert.equal(out.read.play, "joke");
   assert.equal(out.replies[0].option, "Play along");
+});
+
+test("an answer with hardly any replies is retried once, reading the screen afresh", async () => {
+  const ai = new ClaudeAI({ apiKey: "x" });
+  const calls = [];
+  const reply = { text: "geese are just loud ducks with a plan", form: "hook", angle: "a", option: "" };
+  const create = async (req) => {
+    calls.push(req);
+    const replies = calls.length === 1 ? [] : [reply, reply, reply];
+    return { stop_reason: "end_turn", content: [{ type: "text", text: JSON.stringify({ context: "fresh", read: { kind: "profile_prompt" }, replies }) }] };
+  };
+  ai.client = { messages: { create }, beta: { messages: { create } } };
+  const known = { context: "Replying to: geese", read: { kind: "profile_prompt", sides: [{ label: "Play along", how: "x" }] } };
+  const origWarn = console.warn; console.warn = () => {};
+  try {
+    const out = await ai.generateReplies({ memory: "m", requestText: "r", known, knownOptions: false, effort: "low" });
+    assert.equal(calls.length, 2);
+    assert.ok(!calls[0].output_config.format.schema.required.includes("context")); // first: the read reused
+    assert.doesNotMatch(calls[0].messages[0].content.map((c) => c.text).join("\n"), /Options the user is offered/); // pickup: no options
+    assert.ok(calls[1].output_config.format.schema.required.includes("context")); // retry: read afresh
+    assert.equal(out.replies.length, 3);
+    assert.equal(out.context, "fresh");
+  } finally {
+    console.warn = origWarn;
+  }
 });

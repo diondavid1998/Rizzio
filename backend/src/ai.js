@@ -296,7 +296,7 @@ export class ClaudeAI {
   /** memory: the user's rendered voice profile + examples. */
   /** earlier: screenshots taken just before this one (same profile, scrolled), oldest first. */
   /** plus: Premium Plus, written by the stronger model. */
-  async generateReplies({ memory, requestText, image, earlier = [], plus = false, effort = "medium", known = null, meter = null }) {
+  async generateReplies({ memory, requestText, image, earlier = [], plus = false, effort = "medium", known = null, knownOptions = true, meter = null }) {
     const content = [];
     earlier.forEach((img, i) => {
       content.push({ type: "text", text: `Earlier screenshot ${i + 1} of ${earlier.length}:` }, ClaudeAI.#image(img));
@@ -305,16 +305,15 @@ export class ClaudeAI {
       if (earlier.length) content.push({ type: "text", text: "Screenshot on screen now:" });
       content.push(ClaudeAI.#image(image));
     }
-    if (known) content.push({ type: "text", text: renderKnownRead(known) });
-    content.push({ type: "text", text: requestText });
-    const ask = (eff) =>
+    const knownText = known ? { type: "text", text: renderKnownRead(known, { options: knownOptions }) } : null;
+    const ask = (eff, reuse = !!known) =>
       this.#call({
         system: [
           { type: "text", text: REPLY_SYSTEM, cache_control: { type: "ephemeral" } },
           { type: "text", text: memory, cache_control: { type: "ephemeral" } },
         ],
-        content,
-        schema: known ? REPLY_SCHEMA_KNOWN : REPLY_SCHEMA,
+        content: [...content, ...(reuse ? [knownText] : []), { type: "text", text: requestText }],
+        schema: reuse ? REPLY_SCHEMA_KNOWN : REPLY_SCHEMA,
         model: plus ? this.plusModel : this.model,
         effort: eff, // medium: reading who is asking whom for what needs real thinking, even for text-only prompts
         maxTokens: 12000,
@@ -322,6 +321,7 @@ export class ClaudeAI {
         step: "write",
       });
     let out;
+    let reused = !!known;
     try {
       out = await ask(effort);
     } catch (err) {
@@ -330,9 +330,16 @@ export class ClaudeAI {
       console.warn("reply writing ran out of room; retrying with low effort");
       out = await ask("low");
     }
+    // Hardly any replies (it happens now and then): once more, reading the screen afresh.
+    if (!Array.isArray(out.replies) || out.replies.length < 3) {
+      console.warn(`reply writing returned ${out.replies?.length ?? 0} replies; retrying`);
+      reused = false;
+      out = await ask(effort === "high" ? "medium" : effort, false);
+    }
+    const replies = (out.replies ?? []).slice(0, CANDIDATES);
     // Reused quick read: its parts come back as they were, with the writer's new parts added.
-    if (known) return { context: known.context, read: { ...known.read, ...out.read }, replies: out.replies.slice(0, CANDIDATES) };
-    return { context: out.context, read: out.read, replies: out.replies.slice(0, CANDIDATES) };
+    if (reused) return { context: known.context, read: { ...known.read, ...out.read }, replies };
+    return { context: out.context, read: out.read, replies };
   }
 
   /** Quick read of the screen (no replies): fast, so Back Tap can ask its first question within seconds. */

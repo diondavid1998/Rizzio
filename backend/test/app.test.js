@@ -147,6 +147,19 @@ describe("faster replies", () => {
     assert.equal(writes(), 2);
   });
 
+  test("Pickup line reuses the read without the options; an empty set is an error, never an empty answer", async () => {
+    ai.readResult = oneHook;
+    const body = { mode: "auto", image: img("pickup only"), looksLike: "profile" };
+    await call("POST", "/v1/read", body);
+    await done();
+    await call("POST", "/v1/replies", { ...body, pickup: true });
+    assert.equal(ai.calls.replies.at(-1).knownOptions, false);
+    ai.replyTexts = [];
+    const r = await call("POST", "/v1/replies", { mode: "prompt", text: "Geese. They know what they did." });
+    assert.equal(r.status, 502);
+    assert.match(r.body.error, /Try again/);
+  });
+
   test("chats are written with light thinking on Premium; Premium Plus keeps medium", async () => {
     await call("POST", "/v1/replies", { mode: "chat", text: "Them: so what are you up to this weekend" });
     assert.equal(ai.calls.replies.at(-1).effort, "low");

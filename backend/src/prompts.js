@@ -328,7 +328,7 @@ export function renderOpenerUsage({ used, never }) {
 }
 
 /** A quick read of this screen from moments ago, so the writer doesn't read it all again. */
-export function renderKnownRead(known) {
+export function renderKnownRead(known, { options = true } = {}) {
   const r = known.read ?? {};
   const lines = [
     "Rizzio already read this screen a moment ago. Use this read as it is: don't read the screen again or second-guess it, and fill in only the rest of read.",
@@ -338,7 +338,7 @@ export function renderKnownRead(known) {
     r.visible_hooks?.length ? "On screen now:\n" + r.visible_hooks.map((h) => `- ${h}`).join("\n") : "",
     r.reference ? `Reference: ${r.reference}` : "",
     r.side_topic ? `Their take: ${r.side_topic}` : "",
-    r.sides?.length
+    options && r.sides?.length
       ? "Options the user is offered (mark each candidate's option with one of these labels, copied exactly):\n" + r.sides.map((o) => `- ${o.label}: ${o.how}`).join("\n")
       : "",
   ];

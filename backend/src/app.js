@@ -463,7 +463,10 @@ export function createApp({ store, ai, appToken, log = console, hourlyLimit = HO
     const effort = preview && ["low", "medium", "high"].includes(b.effort) ? b.effort : looksLikeProfile || !plus ? "low" : "medium";
     // Each Claude call's tokens, for previews (input, cache reads and writes, output).
     const meter = [];
-    const raw = await ai.generateReplies({ memory, requestText, image, earlier, plus, effort, known, meter });
+    // Pickup lines take none of the offered options, so the reused read leaves them out.
+    const raw = await ai.generateReplies({ memory, requestText, image, earlier, plus, effort, known, knownOptions: !pickup, meter });
+    // Never answer with an empty set: say so, so the app can offer to try again.
+    if (!raw.replies?.length) throw new AIError("The AI didn't write any replies this time. Try again.", 502);
     const timings = { generateMs: Date.now() - t0 };
     // "saved_line" means one of the user's own saved lines: it's sent word for word and skips the persona clean-ups.
     // A candidate the model labels that way without matching one of them is an ordinary reply.
