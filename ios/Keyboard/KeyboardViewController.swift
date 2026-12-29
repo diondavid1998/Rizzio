@@ -44,7 +44,7 @@ final class KeyboardViewController: UIInputViewController {
         // Lets Setup in the app show the keyboard is on and working.
         if hasFullAccess { SharedStore.shared.keyboardLastSeen = Date() }
         model.reload()
-        model.checkForEdit(immediate: true) // you may have edited the reply with another keyboard
+        model.checkForEdit(immediate: true) // you may have edited the reply with another keyboard, or sent it
         // Picks up new replies from the Back Tap shortcut while the keyboard is open.
         refreshTimer = Timer.scheduledTimer(withTimeInterval: 1.5, repeats: true) { [weak self] _ in
             self?.model.reload()
@@ -194,17 +194,35 @@ final class KeyboardModel: ObservableObject {
     @Published var rejected: Set<Int> = []
 
     /// If you changed an inserted reply before sending, your version is the best example of your voice.
+    /// It stops looking as soon as the reply is sent, replaced by another message, or 10 minutes old, so a
+    /// later message is never taken for an edit.
     func checkForEdit(immediate: Bool = false) {
-        guard hasFullAccess, let pending = SharedStore.shared.pendingInsert else { return }
+        guard hasFullAccess, var pending = SharedStore.shared.pendingInsert else { return }
+        if pending.isExpired { return forgetInsert() }
         let current = currentFieldText().trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !current.isEmpty, current != pending.text, current.count >= 3 else { return }
-        // Only count it if it still looks like a version of the reply (not a new message).
-        let overlap = Set(current.lowercased().split(separator: " ")).intersection(Set(pending.text.lowercased().split(separator: " "))).count
-        guard overlap >= 2 else { return }
+        if current.isEmpty {
+            // Sent (or cleared) while an edit was waiting to be reported: report it now.
+            if let editDebounce, editDebounce.isValid { return editDebounce.fire() }
+            // Never seen yet: a reply copied after a Back Tap, still waiting to be pasted.
+            if pending.seen == true { forgetInsert() }
+            return
+        }
+        if current == pending.text {
+            editDebounce?.invalidate()
+            if pending.seen != true {
+                pending.seen = true
+                SharedStore.shared.pendingInsert = pending
+            }
+            return
+        }
+        guard pending.looksEdited(as: current) else {
+            if pending.seen == true { forgetInsert() } // replaced by something else
+            return
+        }
         editDebounce?.invalidate()
-        let report = {
+        let report = { [weak self] in
             RizzAPI.feedbackInBackground(.edited, generationId: pending.generationId, replyIndex: pending.replyIndex, text: current)
-            SharedStore.shared.pendingInsert = nil
+            self?.forgetInsert()
         }
         if immediate {
             report()
@@ -212,6 +230,11 @@ final class KeyboardModel: ObservableObject {
             // Wait until you stop typing, so we learn from the finished version.
             editDebounce = Timer.scheduledTimer(withTimeInterval: 2.5, repeats: false) { _ in report() }
         }
+    }
+
+    private func forgetInsert() {
+        editDebounce?.invalidate()
+        SharedStore.shared.pendingInsert = nil
     }
 
     private var editDebounce: Timer?
@@ -345,7 +368,7 @@ struct KeyboardRootView: View {
                             .padding(.horizontal, 11)
                             .padding(.vertical, 6)
                             .background(selected ? Theme.accent : Theme.card)
-                            .foregroundColor(selected ? .white : Theme.ink)
+                            .foregroundColor(selected ? Theme.onAccent : Theme.ink)
                             .clipShape(Capsule())
                             .overlay(Capsule().stroke(selected ? Color.clear : Theme.hairline, lineWidth: 1))
                     }
@@ -391,7 +414,7 @@ struct KeyboardRootView: View {
                     HStack(alignment: .top, spacing: 8) {
                         Text("R")
                             .font(.system(size: 13, weight: .semibold, design: .serif))
-                            .foregroundColor(.white)
+                            .foregroundColor(Theme.onAccent)
                             .frame(width: 20, height: 20)
                             .background(Theme.accent)
                             .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
@@ -477,7 +500,7 @@ struct KeyboardRootView: View {
                             .lineLimit(1)
                             .padding(.horizontal, 10).padding(.vertical, 5)
                             .background(selected ? Theme.accent : Theme.card)
-                            .foregroundColor(selected ? .white : Theme.ink)
+                            .foregroundColor(selected ? Theme.onAccent : Theme.ink)
                             .clipShape(Capsule())
                             .overlay(Capsule().stroke(selected ? Color.clear : Theme.hairline, lineWidth: 1))
                     }
@@ -494,7 +517,7 @@ struct KeyboardRootView: View {
             .lineLimit(1)
             .padding(.horizontal, 10).padding(.vertical, 5)
             .background(selected ? Theme.accent : Theme.card)
-            .foregroundColor(selected ? .white : Theme.ink)
+            .foregroundColor(selected ? Theme.onAccent : Theme.ink)
             .clipShape(Capsule())
             .overlay(Capsule().stroke(selected ? Color.clear : Theme.hairline, lineWidth: 1))
     }
@@ -511,7 +534,7 @@ struct KeyboardRootView: View {
     }
 
     private func barColor(filled: Bool, selected: Bool) -> Color {
-        if selected { return filled ? Color.white : Color.white.opacity(0.35) }
+        if selected { return filled ? Theme.onAccent : Theme.onAccent.opacity(0.35) }
         return filled ? Theme.accent : Theme.hairline
     }
 
@@ -538,7 +561,7 @@ struct KeyboardRootView: View {
                     .padding(.horizontal, 7).padding(.vertical, 5)
                     .frame(maxWidth: .infinity)
                     .background(selected ? Theme.accent : Theme.card)
-                    .foregroundColor(selected ? .white : Theme.ink)
+                    .foregroundColor(selected ? Theme.onAccent : Theme.ink)
                     .clipShape(Capsule())
                 }
                 .accessibilityLabel("Length: \(option.label)")
@@ -556,7 +579,7 @@ struct KeyboardRootView: View {
                         .font(.caption.weight(.semibold))
                         .padding(.horizontal, 10).padding(.vertical, 6)
                         .background(Theme.accent)
-                        .foregroundColor(.white)
+                        .foregroundColor(Theme.onAccent)
                         .clipShape(Capsule())
                 }
                 .accessibilityLabel("Ask Rizzio what you typed")

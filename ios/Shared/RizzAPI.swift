@@ -528,7 +528,7 @@ enum RizzAPI {
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
         guard (200..<300).contains(status) else {
             let msg = (try? JSONDecoder().decode(ErrorBody.self, from: body))?.error
-                ?? (status == 413 ? "That file is too big (40 MB max). Unzip it and pick just the messages files." : "Server error (\(status)).")
+                ?? (status == 413 ? "That file is too big (100 MB max). Unzip it and pick just the messages files." : "Server error (\(status)).")
             throw RizzError.server(msg)
         }
         do { return try JSONDecoder().decode(R.self, from: body) } catch { throw RizzError.server("Unexpected response from the server.") }

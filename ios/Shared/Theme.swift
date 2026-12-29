@@ -5,6 +5,7 @@ import UIKit
 /// Deliberately no gradients, sparkles or emoji, so it reads like a personal tool, not an AI demo.
 enum Theme {
     static let accent = Color(light: 0xB8432F, dark: 0xE07A62)       // terracotta
+    static let onAccent = Color(light: 0xFFFFFF, dark: 0x1E1B18)     // text on terracotta: white is too faint on the dark mode shade
     static let background = Color(light: 0xF5F1EA, dark: 0x151413)   // warm paper
     static let card = Color(light: 0xFFFDF9, dark: 0x201E1C)
     static let ink = Color(light: 0x1E1B18, dark: 0xF2EEE8)
@@ -136,7 +137,7 @@ struct ChipLabel: View {
             .lineLimit(1)
             .padding(.horizontal, 14)
             .frame(minHeight: height)
-            .foregroundStyle(selected ? (dark ? Theme.card : Color.white) : Theme.ink)
+            .foregroundStyle(selected ? (dark ? Theme.card : Theme.onAccent) : Theme.ink)
             .background(selected ? (dark ? Theme.ink : Theme.accent) : Theme.card)
             .clipShape(Capsule())
             .overlay(Capsule().stroke(selected ? Color.clear : Theme.hairline, lineWidth: 1))

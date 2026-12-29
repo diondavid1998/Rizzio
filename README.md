@@ -26,7 +26,7 @@ Setup → **AI** switches the engine for everything (Action Button, keyboard, Tr
 
 - **Free:** Apple Intelligence on the iPhone (iOS 26+, Apple Intelligence on). Screenshots are read on the phone and replies are written by Apple's on-device model. Costs nothing, works offline; the server only stores history and learned messages. Replies are simpler.
 - **Premium:** Claude Haiku on your Rizzio server (`RIZZIO_MODEL` overrides it). Fast, wittier than Free. Under half a cent per set of replies.
-- **Premium Plus:** Claude Sonnet on your Rizzio server (`RIZZIO_PLUS_MODEL` overrides it). Best at reading what a prompt is really asking. About 5-6 cents per set of replies.
+- **Premium Plus:** Claude Sonnet 5.6 on your Rizzio server (`RIZZIO_PLUS_MODEL` overrides it). Best at reading what a prompt is really asking. About 5-6 cents per set of replies.
 
 ## The app is the control room
 

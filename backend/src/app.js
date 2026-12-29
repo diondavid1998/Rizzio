@@ -170,8 +170,6 @@ export function createApp({ store, ai, appToken, log = console, hourlyLimit = HO
     usage.set(req.userId, recent);
     next();
   }
-  app.use(express.json({ limit: "8mb" }));
-
   const rebuilding = new Map(); // userId -> Promise, so two rebuilds never overlap
 
   async function rebuildProfile(userId) {
@@ -222,6 +220,9 @@ export function createApp({ store, ai, appToken, log = console, hourlyLimit = HO
     req.userId = userId;
     next();
   });
+  // Bodies are read only once the token checks out. Rate my profile sends up to 12 screenshots in one request.
+  app.use("/v1/profile/review", express.json({ limit: "32mb" }));
+  app.use(express.json({ limit: "8mb" }));
 
   /**
    * Quick read (2-4 s): what's on screen and the options to ask about, without writing replies yet.

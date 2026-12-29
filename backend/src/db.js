@@ -43,6 +43,8 @@ export function openDb(path = ":memory:") {
       created_at TEXT NOT NULL DEFAULT (datetime('now'))
     );
     CREATE INDEX IF NOT EXISTS signals_user ON signals(user_id, created_at);
+    -- History looks up what happened to each set of replies.
+    CREATE INDEX IF NOT EXISTS signals_generation ON signals(generation_id);
     CREATE TABLE IF NOT EXISTS examples (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       user_id TEXT NOT NULL,

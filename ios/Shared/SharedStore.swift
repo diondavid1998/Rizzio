@@ -7,10 +7,12 @@ final class SharedStore {
     let groupID: String
     private let defaults: UserDefaults
     private let containerURL: URL?
+    private let keychain: TokenKeychain
 
     private init() {
         groupID = (Bundle.main.object(forInfoDictionaryKey: "RizzioAppGroup") as? String) ?? "group.rizzio"
         defaults = UserDefaults(suiteName: groupID) ?? .standard
+        keychain = TokenKeychain(group: groupID)
         containerURL = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: groupID)
     }
 
@@ -36,8 +38,19 @@ final class SharedStore {
     }
 
     var appToken: String {
-        get { defaults.string(forKey: "appToken") ?? "" }
-        set { defaults.set(newValue.trimmingCharacters(in: .whitespacesAndNewlines), forKey: "appToken") }
+        get {
+            // Older versions kept it in plain storage: move it over the first time it's read.
+            if let old = defaults.string(forKey: "appToken") {
+                if keychain.save(old) { defaults.removeObject(forKey: "appToken") }
+                return old
+            }
+            return keychain.read() ?? ""
+        }
+        set {
+            let token = newValue.trimmingCharacters(in: .whitespacesAndNewlines)
+            // Plain storage only if there is no Keychain to use, so the app still works.
+            if keychain.save(token) { defaults.removeObject(forKey: "appToken") } else { defaults.set(token, forKey: "appToken") }
+        }
     }
 
     var tone: Tone {

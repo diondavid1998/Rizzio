@@ -198,7 +198,7 @@ struct RepliesView: View {
                 Label("My own take", systemImage: "pencil")
                     .font(.body.weight(.semibold))
                     .frame(maxWidth: .infinity, minHeight: 48)
-                    .foregroundStyle(.white)
+                    .foregroundStyle(Theme.onAccent)
                     .background(Theme.accent)
                     .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
             }

@@ -186,7 +186,7 @@ export class ClaudeAI {
     // Premium = Claude Haiku (fast, cheap); Premium Plus = Claude Sonnet, which reads what a prompt is really
     // asking far better. RIZZIO_MODEL / RIZZIO_PLUS_MODEL override them.
     this.model = model || "claude-haiku-5-5";
-    this.plusModel = plusModel || "claude-sonnet-5-5";
+    this.plusModel = plusModel || "claude-sonnet-5-6";
     this.workingVariants = new Map(); // per model: the request shape that model's API accepts
     // The instructions and the user's persona and voice stay cached for an hour (Back Taps are often 5+ minutes
     // apart, past the default 5-minute cache). Turned off for good if the API ever rejects it.
@@ -223,8 +223,21 @@ export class ClaudeAI {
     });
   }
 
+  /** Sonnet 5.6 can stop without following the JSON format it was given. That answer is unusable, so ask once more. */
   async #call(args) {
+    try {
+      return await this.#callOnce(args);
+    } catch (err) {
+      if (err?.code !== "bad_format") throw err;
+      console.warn("the answer didn't follow the JSON format; asking once more");
+      return this.#callOnce(args);
+    }
+  }
+
+  async #callOnce(args) {
     const model = args.model ?? this.model;
+    // Sonnet 5.6 always thinks first, and that counts towards the limit. 21,000 is the most the API takes without streaming.
+    if (model === this.plusModel && model !== this.model) args = { ...args, maxTokens: Math.min(21000, (args.maxTokens ?? 8000) * 2) };
     const start = ClaudeAI.VARIANTS.indexOf(this.workingVariants.get(model) ?? "full");
     let response;
     let lastBadRequest = null;
@@ -274,7 +287,9 @@ export class ClaudeAI {
     if (response.stop_reason === "refusal") throw new AIError("The AI declined this one. Try a different screenshot or tone.", 422);
     // Out of room (usually too much thinking): the answer is cut off, so say so plainly for callers that can retry.
     if (response.stop_reason === "max_tokens") throw new AIError("The AI's answer was cut off. Try again.", 502, "max_tokens");
-    const block = response.content.find((b) => b.type === "text");
+    if (response.stop_reason === "schema_enforcement_failed") throw new AIError("Couldn't read the AI's answer. Try again.", 502, "bad_format");
+    // The last text block: an earlier one can hold unfinished JSON.
+    const block = response.content.findLast((b) => b.type === "text");
     if (!block) throw new AIError("The AI returned nothing.", 502);
     try {
       return JSON.parse(block.text);
@@ -285,7 +300,7 @@ export class ClaudeAI {
       try {
         if (i >= 0 && j > i) return JSON.parse(block.text.slice(i, j + 1));
       } catch { /* fall through */ }
-      throw new AIError("Couldn't read the AI's answer. Try again.", 502);
+      throw new AIError("Couldn't read the AI's answer. Try again.", 502, "bad_format");
     }
   }
 
