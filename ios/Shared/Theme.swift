@@ -9,7 +9,7 @@ enum Theme {
     static let background = Color(light: 0xF5F1EA, dark: 0x151413)   // warm paper
     static let card = Color(light: 0xFFFDF9, dark: 0x201E1C)
     static let ink = Color(light: 0x1E1B18, dark: 0xF2EEE8)
-    static let muted = Color(light: 0x7A7068, dark: 0x9C948C)
+    static let muted = Color(light: 0x6B625A, dark: 0x9C948C)
     static let hairline = Color(light: 0xE4DDD2, dark: 0x34302C)
     static let bubbleMine = Color(light: 0x2B2622, dark: 0xF2EEE8)    // "your" message bubble
     static let bubbleMineText = Color(light: 0xFFFDF9, dark: 0x1E1B18)
@@ -82,6 +82,39 @@ extension View {
     func themedRow() -> some View {
         listRowBackground(Theme.card)
     }
+}
+
+/// A button that answers the finger: it shrinks a little while pressed, or only dims with Reduce Motion on.
+struct PressableStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View { Pressed(configuration: configuration) }
+
+    /// A view of its own, so it can read the settings around it.
+    private struct Pressed: View {
+        let configuration: Configuration
+        @Environment(\.accessibilityReduceMotion) private var reduceMotion
+        @Environment(\.isEnabled) private var isEnabled
+
+        var body: some View {
+            configuration.label
+                .scaleEffect(configuration.isPressed && !reduceMotion ? 0.96 : 1)
+                .opacity(!isEnabled ? 0.45 : configuration.isPressed ? 0.8 : 1)
+                .animation(.spring(response: 0.25, dampingFraction: 1), value: configuration.isPressed)
+        }
+    }
+}
+
+extension ButtonStyle where Self == PressableStyle {
+    static var pressable: PressableStyle { PressableStyle() }
+}
+
+/// The taps you feel, kept for moments that matter. In the keyboard, iOS plays them only with Full Access on.
+enum Haptics {
+    /// A reply copied or saved.
+    static func success() { Task { @MainActor in UINotificationFeedbackGenerator().notificationOccurred(.success) } }
+    /// A reply put in the text box, or a key pressed.
+    static func tap() { Task { @MainActor in UIImpactFeedbackGenerator(style: .light).impactOccurred() } }
+    /// A choice changed.
+    static func selection() { Task { @MainActor in UISelectionFeedbackGenerator().selectionChanged() } }
 }
 
 /// Small uppercase label used above cards.

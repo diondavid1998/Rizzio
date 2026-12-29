@@ -13,6 +13,7 @@ final class KeyboardViewController: UIInputViewController {
         model.insert = { [weak self] text in self?.insertReply(text) }
         model.currentFieldText = { [weak self] in self?.currentText() ?? "" }
         model.deleteBackward = { [weak self] in self?.textDocumentProxy.deleteBackward() }
+        model.deleteWord = { [weak self] in self?.deleteWord() }
         model.insertPlain = { [weak self] text in self?.textDocumentProxy.insertText(text) }
         model.clearField = { [weak self] in self?.insertReply("") }
         model.nextKeyboard = { [weak self] in self?.advanceToNextInputMode() }
@@ -31,7 +32,7 @@ final class KeyboardViewController: UIInputViewController {
             hosting.view.topAnchor.constraint(equalTo: view.topAnchor),
             hosting.view.bottomAnchor.constraint(equalTo: view.bottomAnchor),
         ])
-        let height = view.heightAnchor.constraint(equalToConstant: 300)
+        let height = view.heightAnchor.constraint(equalToConstant: 336)
         height.priority = UILayoutPriority(999)
         height.isActive = true
         hosting.didMove(toParent: self)
@@ -55,6 +56,7 @@ final class KeyboardViewController: UIInputViewController {
         super.viewWillDisappear(animated)
         refreshTimer?.invalidate()
         refreshTimer = nil
+        model.stopDeleting()
         model.checkForEdit(immediate: true)
     }
 
@@ -65,6 +67,13 @@ final class KeyboardViewController: UIInputViewController {
 
     private func currentText() -> String {
         (textDocumentProxy.documentContextBeforeInput ?? "") + (textDocumentProxy.documentContextAfterInput ?? "")
+    }
+
+    /// The word before the cursor and the spaces after it, as iOS does when you keep holding delete.
+    private func deleteWord() {
+        let proxy = textDocumentProxy
+        let count = KeyboardModel.lastWordLength(in: proxy.documentContextBeforeInput ?? "")
+        for _ in 0..<max(count, 1) { proxy.deleteBackward() }
     }
 
     /// Replaces whatever is in the text box (as far as the keyboard can see it) with the reply.
@@ -138,6 +147,36 @@ final class KeyboardModel: ObservableObject {
     var insertPlain: (String) -> Void = { _ in }
     var clearField: () -> Void = {}
     var deleteBackward: () -> Void = {}
+    var deleteWord: () -> Void = {}
+    private var deleting: Task<Void, Never>?
+
+    /// One character on touch, then, while you hold: faster and faster characters, then whole words.
+    func startDeleting() {
+        stopDeleting()
+        deleteBackward()
+        if hasFullAccess { Haptics.tap() }
+        deleting = Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: 400_000_000)
+            var count = 0
+            while !Task.isCancelled, let self {
+                if count < 20 { self.deleteBackward() } else { self.deleteWord() }
+                count += 1
+                try? await Task.sleep(nanoseconds: count < 20 ? 80_000_000 : 200_000_000)
+            }
+        }
+    }
+
+    func stopDeleting() {
+        deleting?.cancel()
+        deleting = nil
+    }
+
+    static func lastWordLength(in text: String) -> Int {
+        let word = text.reversed().drop { $0.isWhitespace }
+        let start = word.drop { !$0.isWhitespace }
+        return text.count - start.count
+    }
+
     var nextKeyboard: () -> Void = {}
     var currentDraft: () -> String = { "" }
     var currentFieldText: () -> String = { "" }
@@ -179,6 +218,7 @@ final class KeyboardModel: ObservableObject {
     func use(_ reply: Reply, at index: Int) {
         let text = shown(reply)
         insert(text)
+        if hasFullAccess { Haptics.tap() }
         guard let id = batch?.generationId else { return }
         SharedStore.shared.pendingInsert = PendingInsert(generationId: id, replyIndex: index, text: text)
         if hasFullAccess { RizzAPI.feedbackInBackground(.picked, generationId: id, replyIndex: index) }
@@ -188,6 +228,7 @@ final class KeyboardModel: ObservableObject {
     func reject(at index: Int) {
         guard let id = batch?.generationId, hasFullAccess else { return }
         rejected.insert(index)
+        Haptics.tap()
         RizzAPI.feedbackInBackground(.rejected, generationId: id, replyIndex: index)
     }
 
@@ -354,6 +395,7 @@ struct KeyboardRootView: View {
         }
         .padding(.horizontal, 6)
         .padding(.vertical, 6)
+        .buttonStyle(.pressable)
         .background(Theme.paperDeep)
     }
 
@@ -365,31 +407,25 @@ struct KeyboardRootView: View {
                         let selected = model.tone == tone
                         Button(tone.label) { model.tone = tone }
                             .font(.caption.weight(.semibold))
-                            .padding(.horizontal, 11)
-                            .padding(.vertical, 6)
-                            .background(selected ? Theme.accent : Theme.card)
-                            .foregroundColor(selected ? Theme.onAccent : Theme.ink)
-                            .clipShape(Capsule())
-                            .overlay(Capsule().stroke(selected ? Color.clear : Theme.hairline, lineWidth: 1))
+                            .modifier(KeyChip(selected: selected))
                     }
                 }
             }
             Button { model.showChat.toggle() } label: {
                 Image(systemName: model.showChat ? "bubble.left.and.text.bubble.right.fill" : "bubble.left.and.text.bubble.right")
-                    .padding(6)
-                    .foregroundColor(model.showChat ? Theme.accent : .primary)
+                    .modifier(IconKey(color: model.showChat ? Theme.accent : Theme.ink))
             }
             .accessibilityLabel("Chat with Rizzio")
             Button { model.toggleEmoji() } label: {
                 Image(systemName: model.noEmoji ? "face.dashed" : "face.smiling")
-                    .padding(6)
-                    .foregroundColor(model.noEmoji ? .secondary : Theme.accent)
+                    .modifier(IconKey(color: model.noEmoji ? Theme.muted : Theme.accent))
             }
             .accessibilityLabel(model.noEmoji ? "Emoji off" : "Emoji on")
             Button { model.regenerate() } label: {
                 Image(systemName: "arrow.clockwise")
-                    .padding(6)
+                    .modifier(IconKey(color: Theme.ink))
             }
+            .accessibilityLabel("New replies")
             .disabled(model.isLoading || model.batch == nil)
         }
     }
@@ -445,18 +481,18 @@ struct KeyboardRootView: View {
                                         .multilineTextAlignment(.leading)
                                         .fixedSize(horizontal: false, vertical: true)
                                     Text("\(KeyboardRootView.words(in: model.shown(reply))) words · \(reply.angle)")
-                                        .font(.caption2)
+                                        .font(.caption)
                                         .foregroundColor(Theme.muted)
                                 }
                                 .frame(maxWidth: .infinity, alignment: .leading)
                                 .contentShape(Rectangle())
                             }
-                            .buttonStyle(.plain)
                             Button { model.reject(at: index) } label: {
                                 Image(systemName: model.rejected.contains(index) ? "hand.thumbsdown.fill" : "hand.thumbsdown")
                                     .font(.caption)
                                     .foregroundColor(Theme.muted)
-                                    .frame(width: 30, height: 40)
+                                    .frame(width: 44, height: 44)
+                                    .contentShape(Rectangle())
                             }
                             .accessibilityLabel("Not me")
                             Button { model.use(reply, at: index) } label: {
@@ -464,7 +500,7 @@ struct KeyboardRootView: View {
                                     .font(.footnote.weight(.semibold))
                                     .foregroundColor(Theme.bubbleMineText)
                                     .padding(.horizontal, 12)
-                                    .frame(height: 40)
+                                    .frame(height: 44)
                                     .background(Theme.bubbleMine)
                                     .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                             }
@@ -498,11 +534,7 @@ struct KeyboardRootView: View {
                         Button(choice.label) { model.pickSide(choice) }
                             .font(.caption.weight(.semibold))
                             .lineLimit(1)
-                            .padding(.horizontal, 10).padding(.vertical, 5)
-                            .background(selected ? Theme.accent : Theme.card)
-                            .foregroundColor(selected ? Theme.onAccent : Theme.ink)
-                            .clipShape(Capsule())
-                            .overlay(Capsule().stroke(selected ? Color.clear : Theme.hairline, lineWidth: 1))
+                            .modifier(KeyChip(selected: selected))
                     }
                 }
             }
@@ -515,11 +547,7 @@ struct KeyboardRootView: View {
         return Button(label) { model.pickSide(value) }
             .font(.caption.weight(.semibold))
             .lineLimit(1)
-            .padding(.horizontal, 10).padding(.vertical, 5)
-            .background(selected ? Theme.accent : Theme.card)
-            .foregroundColor(selected ? Theme.onAccent : Theme.ink)
-            .clipShape(Capsule())
-            .overlay(Capsule().stroke(selected ? Color.clear : Theme.hairline, lineWidth: 1))
+            .modifier(KeyChip(selected: selected))
     }
 
     /// "Two truths and a lie: I've climbed…" from "Replying to: Two truths and a lie: I've climbed…".
@@ -556,10 +584,10 @@ struct KeyboardRootView: View {
                                 }
                             }
                         }
-                        Text(option.label).font(.caption2.weight(.semibold))
+                        Text(option.label).font(.caption.weight(.semibold)).lineLimit(1).minimumScaleFactor(0.8)
                     }
-                    .padding(.horizontal, 7).padding(.vertical, 5)
-                    .frame(maxWidth: .infinity)
+                    .padding(.horizontal, 5)
+                    .frame(maxWidth: .infinity, minHeight: 36)
                     .background(selected ? Theme.accent : Theme.card)
                     .foregroundColor(selected ? Theme.onAccent : Theme.ink)
                     .clipShape(Capsule())
@@ -577,21 +605,14 @@ struct KeyboardRootView: View {
                 Button { model.askFromField() } label: {
                     Label("Ask", systemImage: "paperplane.fill")
                         .font(.caption.weight(.semibold))
-                        .padding(.horizontal, 10).padding(.vertical, 6)
-                        .background(Theme.accent)
-                        .foregroundColor(Theme.onAccent)
-                        .clipShape(Capsule())
+                        .modifier(KeyChip(selected: true))
                 }
                 .accessibilityLabel("Ask Rizzio what you typed")
                 // "Use their photo" makes no sense when the Scan photos switch is off.
                 ForEach(KeyboardModel.quickAsks.filter { $0.label != "Use their photo" || !SharedStore.shared.persona.isOn("noPhotos") }, id: \.self) { ask in
                     Button(ask.label) { model.rewrite(instruction: ask.instruction, label: ask.label) }
                         .font(.caption.weight(.semibold))
-                        .padding(.horizontal, 10).padding(.vertical, 6)
-                        .background(Theme.card)
-                        .clipShape(Capsule())
-                        .overlay(Capsule().stroke(Theme.accent, lineWidth: 1))
-                        .foregroundColor(Theme.ink)
+                        .modifier(KeyChip(selected: false, border: Theme.accent))
                 }
             }
         }
@@ -609,28 +630,92 @@ struct KeyboardRootView: View {
 
     private var bottomRow: some View {
         HStack(spacing: 6) {
-            key(systemImage: "globe") { model.nextKeyboard() }
+            key(systemImage: "globe", label: "Next keyboard") { model.nextKeyboard() }
             key(title: "Clipboard") { model.fromClipboard() }
             key(title: "Polish") { model.polishDraft() }
             key(title: "space", wide: true) { model.insertPlain(" ") }
-            key(systemImage: "delete.left") { model.deleteBackward() }
-            key(systemImage: "return") { model.insertPlain("\n") }
+            DeleteKey(model: model)
+            key(systemImage: "return", label: "Return") { model.insertPlain("\n") }
         }
-        .frame(height: 40)
+        .frame(height: 44)
     }
 
-    private func key(title: String? = nil, systemImage: String? = nil, wide: Bool = false, action: @escaping () -> Void) -> some View {
+    private func key(title: String? = nil, systemImage: String? = nil, label: String? = nil, wide: Bool = false, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Group {
                 if let systemImage { Image(systemName: systemImage) } else { Text(title ?? "").font(.footnote) }
             }
             .frame(maxWidth: wide ? .infinity : nil, maxHeight: .infinity)
+            .modifier(KeyCap())
+        }
+        .accessibilityLabel(label ?? title ?? "")
+        .disabled(model.isLoading && title != "space" && systemImage != "globe" && systemImage != "return")
+    }
+}
+
+// MARK: - Keys
+
+/// A chip in one of the keyboard's rows. The capsule is 34 pt; the space around it is tappable too.
+private struct KeyChip: ViewModifier {
+    let selected: Bool
+    var border: Color = Theme.hairline
+
+    func body(content: Content) -> some View {
+        content
+            .foregroundColor(selected ? Theme.onAccent : Theme.ink)
+            .padding(.horizontal, 12)
+            .frame(height: 34)
+            .background(selected ? Theme.accent : Theme.card)
+            .clipShape(Capsule())
+            .overlay(Capsule().stroke(selected ? Color.clear : border, lineWidth: 1))
+            .frame(height: 40)
+            .contentShape(Rectangle())
+    }
+}
+
+/// An icon button at the end of the top row.
+private struct IconKey: ViewModifier {
+    let color: Color
+
+    func body(content: Content) -> some View {
+        content
+            .foregroundColor(color)
+            .frame(width: 40, height: 44)
+            .contentShape(Rectangle())
+    }
+}
+
+/// The look of a key in the bottom row.
+private struct KeyCap: ViewModifier {
+    func body(content: Content) -> some View {
+        content
+            .frame(minWidth: 24)
             .padding(.horizontal, 10)
             .background(Theme.card)
             .foregroundColor(Theme.ink)
             .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
             .shadow(color: .black.opacity(0.12), radius: 0, x: 0, y: 1)
-        }
-        .disabled(model.isLoading && title != "space" && systemImage != "delete.left" && systemImage != "globe" && systemImage != "return")
+    }
+}
+
+/// Delete: acts on touch and keeps going while you hold it.
+private struct DeleteKey: View {
+    let model: KeyboardModel
+    /// Back to false when the touch ends for any reason, including a system gesture taking over.
+    @GestureState private var isHeld = false
+
+    var body: some View {
+        Image(systemName: isHeld ? "delete.left.fill" : "delete.left")
+            .frame(maxHeight: .infinity)
+            .modifier(KeyCap())
+            .contentShape(Rectangle())
+            .gesture(DragGesture(minimumDistance: 0).updating($isHeld) { _, held, _ in held = true })
+            .onChange(of: isHeld) { held in
+                if held { model.startDeleting() } else { model.stopDeleting() }
+            }
+            .onDisappear { model.stopDeleting() }
+            .accessibilityLabel("Delete")
+            .accessibilityAddTraits([.isButton, .isKeyboardKey])
+            .accessibilityAction { model.deleteBackward() }
     }
 }
