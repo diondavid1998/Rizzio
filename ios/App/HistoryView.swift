@@ -285,7 +285,7 @@ struct HistoryDetailView: View {
                         Text(saved ? "Saved ✓" : "Save")
                             .font(.body.weight(.semibold))
                             .frame(maxWidth: .infinity, minHeight: 50)
-                            .foregroundStyle(.white)
+                            .foregroundStyle(Theme.onAccent)
                             .background(saved ? Theme.good : Theme.accent)
                             .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
                     }

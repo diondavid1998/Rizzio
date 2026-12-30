@@ -3,6 +3,7 @@ import SwiftUI
 
 /// The control room: tune how Rizzio sounds, then test-drive it.
 struct PersonaView: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var persona = SharedStore.shared.persona
     @State private var saved = SharedStore.shared.persona
     @State private var isSaving = false
@@ -206,7 +207,7 @@ struct PersonaView: View {
     }
 
     private func apply(_ preset: PersonaPreset) {
-        withAnimation(.spring()) {
+        withAnimation(reduceMotion ? nil : .spring()) {
             for (key, value) in preset.sliders { persona.sliders[key] = value }
         }
     }

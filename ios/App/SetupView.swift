@@ -401,7 +401,7 @@ struct SetupGuideView: View {
             HStack(spacing: 10) {
                 Text(number)
                     .font(.footnote.weight(.bold))
-                    .foregroundStyle(.white)
+                    .foregroundStyle(Theme.onAccent)
                     .frame(width: 24, height: 24)
                     .background(Theme.accent)
                     .clipShape(Circle())

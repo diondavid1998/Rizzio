@@ -167,6 +167,30 @@ struct PendingInsert: Codable {
     let generationId: String
     let replyIndex: Int
     let text: String
+    /// Optional so one saved by an older version still reads back (and counts as expired).
+    var createdAt: Date? = Date()
+    /// The reply has been in the text box. Once it has, an empty box means it was sent.
+    var seen: Bool? = nil
+
+    /// After this, whatever is in the text box is a new message, not this reply.
+    static let lifetime: TimeInterval = 10 * 60
+
+    var isExpired: Bool {
+        guard let createdAt else { return true }
+        return Date().timeIntervalSince(createdAt) > PendingInsert.lifetime
+    }
+
+    /// Whether `current` is this reply with changes, rather than a different message that shares a few words
+    /// with it. Being wrong here would teach Rizzio from (and send it) something you never got from it.
+    func looksEdited(as current: String) -> Bool {
+        let original = PendingInsert.words(text), now = PendingInsert.words(current)
+        let shared = original.intersection(now).count
+        return shared >= 2 && Double(shared) >= 0.5 * Double(max(original.count, now.count))
+    }
+
+    private static func words(_ text: String) -> Set<String> {
+        Set(text.lowercased().split { !$0.isLetter && !$0.isNumber && $0 != "'" && $0 != "’" }.map(String.init))
+    }
 }
 
 /// What Rizzio has learned about you (GET /v1/me).

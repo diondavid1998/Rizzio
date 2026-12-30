@@ -59,6 +59,7 @@ struct StatusBanner: View {
     let progress: String?
     let error: String?
     let success: String?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         Group {
@@ -85,6 +86,6 @@ struct StatusBanner: View {
             .overlay(RoundedRectangle(cornerRadius: 14).stroke(Theme.hairline, lineWidth: 1))
             .clipShape(RoundedRectangle(cornerRadius: 14))
             .padding(.horizontal, 12).padding(.bottom, 6)
-            .transition(.move(edge: .bottom).combined(with: .opacity))
+            .transition(reduceMotion ? AnyTransition.opacity : AnyTransition.move(edge: .bottom).combined(with: .opacity))
     }
 }

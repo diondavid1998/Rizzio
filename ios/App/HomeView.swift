@@ -153,7 +153,7 @@ struct HomeView: View {
                         .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                         .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(Theme.hairline, lineWidth: 1))
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.pressable)
                 .accessibilityIdentifier("home.pick")
             }
         }
@@ -190,25 +190,25 @@ struct HomeView: View {
             PhotosPicker(selection: $photo, matching: .images) {
                 QuickTile(icon: "photo.on.rectangle", title: "Reply to a screenshot")
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.pressable)
             .accessibilityIdentifier("home.screenshot")
             Button { Task { await pasteMessage() } } label: {
                 QuickTile(icon: "doc.on.clipboard", title: "Paste \(persona.their) message")
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.pressable)
             .accessibilityIdentifier("home.paste")
             Button { router.tab = .profile } label: {
                 QuickTile(icon: "person.crop.square", title: "Rate my profile",
                           subtitle: reviewScore.map { "Last: \($0)/10" })
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.pressable)
             .accessibilityIdentifier("home.profile")
             NavigationLink {
                 SavedLinesView()
             } label: {
                 QuickTile(icon: "star", title: "Your best lines")
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.pressable)
             .accessibilityIdentifier("home.lines")
         }
         .disabled(isWriting)
@@ -232,7 +232,7 @@ struct HomeView: View {
             }
             .card(padding: 14)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.pressable)
         .accessibilityIdentifier("home.learned")
     }
 

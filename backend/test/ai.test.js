@@ -35,7 +35,7 @@ test("falls back to simpler requests when Claude rejects newer features, and rem
     assert.equal(await ai.rebuildProfile({ evidence: "x" }), "short, lowercase");
     assert.equal(ai.workingVariants.get(ai.model), "plain-json");
     assert.equal(ai.model, "claude-haiku-5-5");
-    assert.equal(ai.plusModel, "claude-sonnet-5-5");
+    assert.equal(ai.plusModel, "claude-sonnet-5-6");
     assert.equal(ai.client.calls.length, 3);
     await ai.rebuildProfile({ evidence: "y" });
     assert.equal(ai.client.calls.length, 4, "second call should go straight to the working shape");
@@ -204,4 +204,51 @@ test("an answer with hardly any replies is retried once, reading the screen afre
   } finally {
     console.warn = origWarn;
   }
+});
+
+/** A client that gives each answer in turn. */
+function answers(list) {
+  const calls = [];
+  const create = async (req) => {
+    calls.push(req);
+    return list[Math.min(calls.length, list.length) - 1];
+  };
+  return { calls, messages: { create }, beta: { messages: { create } } };
+}
+const text = (t) => ({ type: "text", text: t });
+
+test("an answer that ignores the JSON format is asked for once more", async () => {
+  const origWarn = console.warn; console.warn = () => {};
+  try {
+    for (const bad of [
+      { stop_reason: "schema_enforcement_failed", content: [text('{"profile":')] },
+      { stop_reason: "end_turn", content: [text("Here you go!")] },
+    ]) {
+      const ai = new ClaudeAI({ apiKey: "x" });
+      ai.client = answers([bad, { stop_reason: "end_turn", content: [text('{"profile":"short"}')] }]);
+      assert.equal(await ai.rebuildProfile({ evidence: "x" }), "short");
+      assert.equal(ai.client.calls.length, 2);
+
+      ai.client = answers([bad]);
+      await assert.rejects(ai.rebuildProfile({ evidence: "x" }), /Couldn't read the AI's answer/);
+      assert.equal(ai.client.calls.length, 2, "twice, not forever");
+    }
+  } finally {
+    console.warn = origWarn;
+  }
+});
+
+test("reads the last text block, past any thinking", async () => {
+  const ai = new ClaudeAI({ apiKey: "x" });
+  ai.client = answers([{ stop_reason: "end_turn", content: [{ type: "thinking", thinking: "", signature: "s" }, text('{"prof'), text('{"profile":"short"}')] }]);
+  assert.equal(await ai.rebuildProfile({ evidence: "x" }), "short");
+});
+
+test("Premium Plus gets room to think, within what the API takes without streaming", async () => {
+  const ai = new ClaudeAI({ apiKey: "x" });
+  ai.client = answers([{ stop_reason: "end_turn", content: [text('{"read":{},"context":"c","texts":["a"]}')] }]);
+  await ai.readScreen({ memory: "m", requestText: "r", plus: true });
+  await ai.readScreen({ memory: "m", requestText: "r" });
+  await ai.reviewProfile({ memory: "m", requestText: "r", images: [], plus: true });
+  assert.deepEqual(ai.client.calls.map((c) => [c.model, c.max_tokens]), [["claude-sonnet-5-6", 16000], ["claude-haiku-5-5", 8000], ["claude-sonnet-5-6", 21000]]);
 });

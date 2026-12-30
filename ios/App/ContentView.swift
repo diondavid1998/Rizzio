@@ -57,6 +57,7 @@ struct ReplyRow: View {
     var body: some View {
         Button {
             UIPasteboard.general.string = reply.text
+            Haptics.success()
             onCopy()
             copied = true
             DispatchQueue.main.asyncAfter(deadline: .now() + 2) { copied = false }

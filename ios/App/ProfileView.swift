@@ -379,6 +379,7 @@ struct PromptPlanCard: View {
             ForEach(Array(plan.options.enumerated()), id: \.offset) { i, option in
                 Button {
                     UIPasteboard.general.string = option.text
+                    Haptics.success()
                     copied = i
                     DispatchQueue.main.asyncAfter(deadline: .now() + 2) { if copied == i { copied = nil } }
                 } label: {

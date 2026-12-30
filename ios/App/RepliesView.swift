@@ -4,6 +4,7 @@ import SwiftUI
 /// The same set the keyboard shows; whatever you pick here is what Rizzio learns from.
 struct RepliesView: View {
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     /// The set as first written ("Rizzio decides"), to switch back to after trying a side.
     private let original: SuggestionBatch
@@ -12,6 +13,8 @@ struct RepliesView: View {
     @State private var copied: Int?
     @State private var rejected: Set<Int> = []
     @State private var toast: String?
+    /// Counts the toasts, so an older one's timer can't hide a newer one with the same words.
+    @State private var toastCount = 0
     @State private var isLoading = false
     @State private var errorMessage: String?
     @State private var askingTake = false
@@ -52,7 +55,7 @@ struct RepliesView: View {
                 Toast(text: toast)
                     .padding(.horizontal, 20)
                     .padding(.bottom, 92)
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
+                    .transition(reduceMotion ? AnyTransition.opacity : AnyTransition.move(edge: .bottom).combined(with: .opacity))
                     .accessibilityIdentifier("toast")
             }
         }
@@ -112,13 +115,13 @@ struct RepliesView: View {
                     Button { pickSide(nil) } label: {
                         ChipLabel(text: "Rizzio decides", selected: side == nil, height: 40)
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.pressable)
                     .accessibilityAddTraits(side == nil ? .isSelected : [])
                     ForEach(options, id: \.self) { option in
                         Button { pickSide(option) } label: {
                             ChipLabel(text: option.label, selected: side == option.label, height: 40)
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(.pressable)
                         .accessibilityAddTraits(side == option.label ? .isSelected : [])
                     }
                 }
@@ -167,7 +170,7 @@ struct RepliesView: View {
                         .frame(maxWidth: .infinity, alignment: .trailing)
                         .opacity(rejected.contains(index) ? 0.4 : 1)
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.pressable)
                     .accessibilityHint("Copies it")
                     .contextMenu {
                         Button { copy(index) } label: { Label("Copy", systemImage: "doc.on.doc") }
@@ -192,17 +195,17 @@ struct RepliesView: View {
                     .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
                     .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(Theme.hairline, lineWidth: 1))
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.pressable)
             .accessibilityIdentifier("replies.redo")
             Button { take = ""; askingTake = true } label: {
                 Label("My own take", systemImage: "pencil")
                     .font(.body.weight(.semibold))
                     .frame(maxWidth: .infinity, minHeight: 48)
-                    .foregroundStyle(.white)
+                    .foregroundStyle(Theme.onAccent)
                     .background(Theme.accent)
                     .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.pressable)
             .accessibilityIdentifier("replies.take")
         }
         .disabled(isLoading || !canRewrite)
@@ -223,6 +226,7 @@ struct RepliesView: View {
     private func copy(_ index: Int) {
         let text = batch.replies[index].text
         UIPasteboard.general.string = text
+        Haptics.success()
         copied = index
         show(batch.target.isChat ? "Copied. Paste it in your chat." : "Copied. Paste it in Hinge.")
         guard let id = batch.generationId else { return }
@@ -240,6 +244,7 @@ struct RepliesView: View {
     }
 
     private func reject(_ index: Int) {
+        Haptics.tap()
         rejected.insert(index)
         guard let id = batch.generationId else { return }
         RizzAPI.feedbackInBackground(.rejected, generationId: id, replyIndex: index)
@@ -247,14 +252,18 @@ struct RepliesView: View {
 
     private func show(_ text: String) {
         withAnimation(.spring(response: 0.3, dampingFraction: 0.85)) { toast = text }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 2.2) {
-            withAnimation(.easeOut(duration: 0.25)) { if toast == text { toast = nil } }
+        toastCount += 1
+        let shown = toastCount
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3) {
+            guard toastCount == shown else { return }
+            withAnimation(.easeOut(duration: 0.25)) { toast = nil }
         }
     }
 
     /// Picks a side on their take. Replies for each side were written with the first set, so this is instant;
     /// if one wasn't, Rizzio writes it now.
     private func pickSide(_ option: SideChoice?) {
+        Haptics.selection()
         copied = nil
         rejected = []
         guard let option else {

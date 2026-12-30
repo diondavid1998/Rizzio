@@ -456,7 +456,8 @@ final class RizzioUITests: XCTestCase {
         waitFor(text(containing: "Fake reply 2"), 15)
 
         text(containing: "Fake reply 2").tap()
-        waitFor(element("toast"), 5)
+        // The toast can come and go before a slow simulator looks. The mark on the reply itself stays.
+        waitFor(anyText(containing: "Copied"), 10)
         snap("10-replies-copied")
         element("replies.close").tap()
 

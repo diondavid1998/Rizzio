@@ -206,7 +206,7 @@ struct OnboardingView: View {
         HStack(alignment: .firstTextBaseline, spacing: 10) {
             Text("\(n)")
                 .font(.footnote.weight(.bold))
-                .foregroundStyle(.white)
+                .foregroundStyle(Theme.onAccent)
                 .frame(width: 22, height: 22)
                 .background(Theme.accent)
                 .clipShape(Circle())
@@ -220,11 +220,11 @@ struct OnboardingView: View {
         VStack(spacing: 6) {
             Button { Task { await next() } } label: {
                 HStack(spacing: 8) {
-                    if checking { ProgressView().tint(.white) }
+                    if checking { ProgressView().tint(Theme.onAccent) }
                     Text(step == steps - 1 ? "Done" : "Continue")
                 }
                 .font(.body.weight(.bold))
-                .foregroundStyle(.white)
+                .foregroundStyle(Theme.onAccent)
                 .frame(maxWidth: .infinity, minHeight: 54)
                 .background(canContinue ? Theme.accent : Theme.muted)
                 .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
