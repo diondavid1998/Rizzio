@@ -13,6 +13,8 @@ struct RepliesView: View {
     @State private var copied: Int?
     @State private var rejected: Set<Int> = []
     @State private var toast: String?
+    /// Counts the toasts, so an older one's timer can't hide a newer one with the same words.
+    @State private var toastCount = 0
     @State private var isLoading = false
     @State private var errorMessage: String?
     @State private var askingTake = false
@@ -250,8 +252,11 @@ struct RepliesView: View {
 
     private func show(_ text: String) {
         withAnimation(.spring(response: 0.3, dampingFraction: 0.85)) { toast = text }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 2.2) {
-            withAnimation(.easeOut(duration: 0.25)) { if toast == text { toast = nil } }
+        toastCount += 1
+        let shown = toastCount
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3) {
+            guard toastCount == shown else { return }
+            withAnimation(.easeOut(duration: 0.25)) { toast = nil }
         }
     }
 
